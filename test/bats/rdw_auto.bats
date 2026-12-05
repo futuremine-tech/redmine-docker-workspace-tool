@@ -1,10 +1,10 @@
 #!/usr/bin/env bats
 # test/bats/rdw_auto.bats
 # 結合テスト: auto サブコマンド（AutoService#run、新規生成モード限定のパイプライン一気通貫実行）
-# 根拠要件: RDC-REQ-F1415〜F1426, F1415A, F1435（機能要件）、
+# 根拠要件: RDC-REQ-F1465, F1415A, F1416〜F1426, F1435（機能要件）、
 #           RDC-REQ-F1427〜F1430, F1434, F1436（受け入れ基準のうちauto関連分）、
 #           RDC-REQ-F0982〜F0993（テスト要件）
-# 設計: develop/docs/1A-DESIGN-F1415-auto-and-json-outputs.md 4節
+# 設計: develop/docs/1A-DESIGN-F1465-auto-and-json-outputs.md 4節
 
 source test/helpers/rdw_helpers.sh
 
@@ -201,10 +201,10 @@ rdw_auto_stub_services() {
   wait "$other_pid" 2>/dev/null || true
 }
 
-# ---- AutoService#run: パイプライン実行 (RDC-REQ-F1415, F1421, F1427, F0982) ----
+# ---- AutoService#run: パイプライン実行 (RDC-REQ-F1465, F1421, F1427, F0982) ----
 
-# RDC-REQ-F1415, F1427, F0982: 新規生成モード入力で init〜check までが順に自動実行される
-@test "[RDC-REQ-F1415][RDC-REQ-F1427][RDC-REQ-F0982] auto: init〜check までが正しい順序で自動実行される" {
+# RDC-REQ-F1465, F1427, F0982: 新規生成モード入力で init〜check までが順に自動実行される
+@test "[RDC-REQ-F1465][RDC-REQ-F1427][RDC-REQ-F0982] auto: init〜check までが正しい順序で自動実行される" {
   rdw_auto_stub_services
   cd "$WS"
   run auto_service_run --target "$WS" --redmine 6.1.2 --fresh-db
@@ -397,7 +397,7 @@ prepare-db" ]
 }
 
 # ---- AutoService: --add-plugin (RDC-REQ-F1437, F1437A, F1438, F1439, F1440, F0994〜F0997) ----
-# 設計: develop/docs/1A-DESIGN-F1415-auto-and-json-outputs.md 6A節
+# 設計: develop/docs/1A-DESIGN-F1465-auto-and-json-outputs.md 6A節
 
 # auto_service_split_plugin_spec: #を含む場合、git_urlとrefに分割する
 @test "[RDC-REQ-F1437A][RDC-REQ-F0997] auto_service_split_plugin_spec: #ref付きの場合、1行目git_url・2行目refを返す" {

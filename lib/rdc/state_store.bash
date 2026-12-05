@@ -91,14 +91,6 @@ state_store_reset_after_reinit() {
   return 0
 }
 
-# state_store_remove()
-# .rdc_state ファイルを削除する（clean 時）
-# args: workspace_path
-state_store_remove() {
-  local workspace_path="${1:?workspace_path required}"
-  rm -f "$workspace_path/.rdc_state"
-}
-
 # state_store_find_workspace_root()
 # カレントディレクトリから上位に向かって .rdc_state を探し、
 # ワークスペースルートの絶対パスを標準出力へ返す

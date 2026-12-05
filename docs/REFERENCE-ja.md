@@ -99,6 +99,7 @@ Dockerfile、docker-compose.yml、.env などを生成します。
 | `--bind-host HOST` | Redmine バインドホスト（既定: 127.0.0.1） |
 | `--bind-port PORT` | Redmine ホスト公開ポート（既定: 自動検出 — 下記参照） |
 | `--db-publish-port PORT` | PostgreSQL をホストへ公開するポート（既定: ホスト非公開・Docker ネットワーク内のコンテナ間のみ接続可） |
+| `--db-bind-host HOST` | PostgreSQL 公開ポートのバインドホスト（`--db-publish-port` 指定時のみ意味を持つ）。既定: `127.0.0.1`（ループバック限定） |
 | `--relative-url-root PATH` | サブディレクトリ運用パス（例: `/redmine`） |
 | `--extra-config-mount FILENAME` | `config/FILENAME` をコンテナ内 `/usr/src/redmine/config/FILENAME` へ bind mount する（複数回指定可）。`FILENAME` は `config/` 配下の相対パス（`..` 不可、先頭 `/` 不可）で、ワークスペースに事前にファイルが存在している必要がある |
 | `--deployment` | ワークスペースルートの `Gemfile.lock` を使って `bundle install --deployment` を実行する（再現性のあるビルド） |
@@ -220,6 +221,13 @@ redmine-docker-workspace info [--json]
 | `--json` | 同じ内容をJSON形式で標準出力へ出力 — [機械可読リファレンス](REFERENCE-JSON-ja.md)参照 |
 
 外部ツール（複数ワークスペースを管理するレジストリ等）向けの読み取り専用スナップショットです。人間へパイプライン進捗を案内する`status`とは異なり、対象製品種別・`base_image_tag`（実際に使用しているベースイメージの完全な参照。例: `futuremine/redmine:7.0.0`。ワークスペースをどの入力モードで作成したかに関わらず同じ意味を持つ）・実際に検出されたRedmine/RedMicaバージョン（`redmine_version`。[バージョン・ベースイメージの検出](#generate--docker-設定生成)参照）・使用イメージ名・bindアドレス・`relative_url_root`・ワークスペースパス・各ステップ完了状況・検証要約（`check`が生成したmanifestより。`base_image_digest`を含む）・コンテナ稼働状態を出力します。他の大半のサブコマンドと異なり、`info`はDockerデーモンを前提としません。稼働状態の取得のみベストエフォートで試み、疎通できない場合は「不明」として扱ったうえで、他の情報は通常通り出力し正常終了します。
+
+さらに以下の4項目も出力します（いずれも取得不能時は他の出力項目を妨げず、不明として明示します）。
+
+- **Rubyバージョン**（`ruby`行）: `generate`時にベースイメージのENV `RUBY_VERSION`から検出した値。取得できない場合は`unknown`
+- **プラグイン一覧**（`Plugins:`セクション）: `plugins/`配下の導入済みプラグイン名と、`.rdc_plugins`に追跡情報（取得元URL・ref）がある場合はそれも表示（`status`の表示と同一書式）。追跡情報が無い手動配置のプラグインは`[manual]`と表示
+- **DBコンテナ稼働状態**（`Runtime:`セクションの`db_state`/`db_started_at`）: redmineコンテナとは独立に、DBサービスコンテナの稼働状態をベストエフォートで取得
+- **DB接続情報**（`Database:`セクション）: ホスト（`db`）・内部ポート（`5432`）のみ。データベース名・ユーザー名・パスワード等は、ポートを公開した場合に総当たり攻撃の手がかりを与えるため意図的に出力しない。`postgres_publish_port`が設定されている場合は外部公開ポートも表示。`generate`未完了の場合はセクション自体を省略
 
 ワークスペースが未初期化（またはクリーン済み）の場合は失敗します。`--json`指定時は、エラーもプレーンテキストではなく標準出力へのJSONとして返すため、成功時・失敗時とも同じ方法でパースできます。
 

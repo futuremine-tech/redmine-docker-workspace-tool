@@ -507,57 +507,6 @@ status_service_check_target_image_exists() {
   [[ -n "$image_created_epoch" && -n "$generate_epoch" && "$image_created_epoch" -ge "$generate_epoch" ]]
 }
 
-# status_service_check_target_image_fresh()
-# Check if the built image was generated after the Dockerfile was last modified
-# 要件: F0814A - target-image-fresh flag in status output
-# args: workspace_path
-# output: "true" if image is fresh, "false" if stale
-# returns: 0 always
-status_service_check_target_image_fresh() {
-  local workspace_path="${1:?workspace_path required}"
-  local compose_dir="$workspace_path"
-  
-  # Mock support for tests
-  if [[ "${RDC_MOCK_IMAGE_FRESH:-}" == "true" ]]; then
-    echo "true"
-    return 0
-  fi
-  if [[ "${RDC_MOCK_IMAGE_FRESH:-}" == "false" ]]; then
-    echo "false"
-    return 0
-  fi
-  
-  # Global mock: return true in test environments
-  if [[ "${RDC_ALLOW_MOCK:-}" == "1" ]]; then
-    echo "true"
-    return 0
-  fi
-  
-  if [[ ! -f "$compose_dir/docker-compose.yml" || ! -f "$compose_dir/Dockerfile" ]]; then
-    echo "false"
-    return 0
-  fi
-  
-  # Get Dockerfile mtime
-  local dockerfile_mtime
-  dockerfile_mtime=$( stat -c '%Y' "$compose_dir/Dockerfile" 2>/dev/null || stat -f '%m' "$compose_dir/Dockerfile" 2>/dev/null || echo "0" )
-  
-  # Get image creation timestamp
-  local project_name
-  project_name="$(basename "$workspace_path")"
-  local image_name="${project_name}-redmine"
-  
-  local image_created
-  image_created=$( docker inspect -f '{{.Created}}' "$image_name" 2>/dev/null | xargs -I {} date -d {} +%s 2>/dev/null || echo "0" )
-  
-  if [[ "$image_created" > "$dockerfile_mtime" ]]; then
-    echo "true"
-  else
-    echo "false"
-  fi
-  return 0
-}
-
 # status_service_list_themes()
 # themes/ ディレクトリを走査し、インストール済みテーマ一覧を表示する (RDC-REQ-F1008)
 # args: workspace_path
@@ -636,38 +585,64 @@ status_service_check_build_needed_by_themes() {
   [[ -n "$theme_mtime" && "$theme_mtime" -gt "$image_epoch" ]]
 }
 
+# status_service_collect_plugins()
+# plugins/配下を走査し、プラグイン名・追跡情報をTSVで返す（表示整形なし）
+# 根拠要件: RDC-REQ-F1459
+# args: workspace_path
+# stdout: 1行1プラグイン、<plugin_name>\t<git_url>\t<ref>（追跡情報なしはgit_url/refともに空文字）
+# returns: 0 always（plugins/が無い場合は何も出力せず0を返す）
+status_service_collect_plugins() {
+  local workspace_path="${1:?workspace_path required}"
+  local plugins_dir="$workspace_path/plugins"
+  [[ -d "$plugins_dir" ]] || return 0
+
+  while IFS= read -r plugin_dir; do
+    local plugin_name git_url ref sidecar
+    plugin_name="$(basename "$plugin_dir")"
+    sidecar="$workspace_path/.rdc_plugins/$plugin_name"
+    git_url=""
+    ref=""
+    if [[ -f "$sidecar" ]]; then
+      git_url=$(grep "^git_url=" "$sidecar" 2>/dev/null | cut -d= -f2- || true)
+      ref=$(grep "^ref=" "$sidecar" 2>/dev/null | cut -d= -f2- || true)
+    fi
+    printf '%s\t%s\t%s\n' "$plugin_name" "$git_url" "$ref"
+  done < <(find "$plugins_dir" -maxdepth 1 -mindepth 1 -type d 2>/dev/null | sort)
+}
+
+# status_service_render_plugin_line()
+# status_service_collect_plugins() の1行（TSV）を表示用の1行に整形する
+# args: plugin_name, git_url, ref
+# stdout: 整形済みの1行（先頭2スペースインデント付き）
+status_service_render_plugin_line() {
+  local plugin_name="${1:?plugin_name required}"
+  local git_url="${2:-}"
+  local ref="${3:-}"
+
+  if [[ -n "$git_url" ]]; then
+    if [[ -n "$ref" ]]; then
+      printf "  %-30s %s (ref: %s)\n" "$plugin_name" "$git_url" "$ref"
+    else
+      printf "  %-30s %s\n" "$plugin_name" "$git_url"
+    fi
+  else
+    printf "  %-30s [manual]\n" "$plugin_name"
+  fi
+}
+
 # status_service_list_plugins()
 # plugins/ ディレクトリを走査し、追跡情報あり・[manual] を区別してプラグイン一覧を表示する
 # args: workspace_path
 status_service_list_plugins() {
   local workspace_path="${1:?workspace_path required}"
-  local plugins_dir="$workspace_path/plugins"
 
   echo "Plugins:"
-  if [[ ! -d "$plugins_dir" ]]; then
-    echo "  (no plugins installed)"
-    return 0
-  fi
 
   local count=0
-  while IFS= read -r plugin_dir; do
+  while IFS=$'\t' read -r plugin_name git_url ref; do
     count=$((count + 1))
-    local plugin_name
-    plugin_name="$(basename "$plugin_dir")"
-    local sidecar="$workspace_path/.rdc_plugins/$plugin_name"
-    if [[ -f "$sidecar" ]]; then
-      local git_url ref
-      git_url=$(grep "^git_url=" "$sidecar" 2>/dev/null | cut -d= -f2- || true)
-      ref=$(grep "^ref=" "$sidecar" 2>/dev/null | cut -d= -f2- || true)
-      if [[ -n "$ref" ]]; then
-        printf "  %-30s %s (ref: %s)\n" "$plugin_name" "$git_url" "$ref"
-      else
-        printf "  %-30s %s\n" "$plugin_name" "$git_url"
-      fi
-    else
-      printf "  %-30s [manual]\n" "$plugin_name"
-    fi
-  done < <(find "$plugins_dir" -maxdepth 1 -mindepth 1 -type d 2>/dev/null | sort)
+    status_service_render_plugin_line "$plugin_name" "$git_url" "$ref"
+  done < <(status_service_collect_plugins "$workspace_path")
 
   if [[ "$count" -eq 0 ]]; then
     echo "  (no plugins installed)"
@@ -719,8 +694,8 @@ status_service_check_build_needed_by_plugins() {
   [[ -n "$plugins_epoch" && -n "$image_epoch" && "$plugins_epoch" -gt "$image_epoch" ]]
 }
 
-# ---- status --json (RDC-REQ-F1412〜F1414) ----
-# 設計: develop/docs/1A-DESIGN-F1415-auto-and-json-outputs.md 2節
+# ---- status --json (RDC-REQ-F1412・F1463・F1464) ----
+# 設計: develop/docs/1A-DESIGN-F1465-auto-and-json-outputs.md 2節
 #
 # status_service_load_and_display_steps() の計算部分（build_state/up_state/runtime_state等の
 # 算出）と本節の status_service_collect_step_states() はロジックが並行しているが、実際の判定

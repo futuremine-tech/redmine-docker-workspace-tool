@@ -91,6 +91,7 @@ Generates Dockerfile, docker-compose.yml, .env, and related files.
 | `--bind-host HOST` | Redmine bind host (default: 127.0.0.1) |
 | `--bind-port PORT` | Host-published port for Redmine (default: auto-detected — see below) |
 | `--db-publish-port PORT` | Host-published port for PostgreSQL (default: not published — accessible only between containers within the Docker network) |
+| `--db-bind-host HOST` | Bind host for the PostgreSQL published port (only meaningful together with `--db-publish-port`). Default: `127.0.0.1` (loopback only) |
 | `--relative-url-root PATH` | Sub-path for Redmine (e.g. `/redmine`) |
 | `--extra-config-mount FILENAME` | Bind mount `config/FILENAME` into the container at `/usr/src/redmine/config/FILENAME` (repeatable). `FILENAME` must be a relative path under `config/` (no `..`, must not start with `/`), and the file must already exist in the workspace. |
 | `--deployment` | Use the workspace-root `Gemfile.lock` for `bundle install --deployment` (reproducible builds) |
@@ -212,6 +213,13 @@ redmine-docker-workspace info [--json]
 | `--json` | Output the same information as JSON to stdout — see the [Machine-Readable Reference](REFERENCE-JSON.md) |
 
 Read-only snapshot of workspace information intended for external tooling (e.g. a registry that tracks multiple workspaces), as opposed to `status`, which guides a human through the pipeline. Includes the product, `base_image_tag` (the full reference of the base image actually used, e.g. `futuremine/redmine:7.0.0` — the same regardless of which input mode created the workspace), the actually detected Redmine/RedMica version (`redmine_version` — see [Version and base image detection](#generate--generate-docker-configuration) above), bind address, `relative_url_root`, workspace path, pipeline step status, a verification summary (from `check`'s manifest, including `base_image_digest`), and container runtime state. Unlike most other subcommands, `info` does not require the Docker daemon: runtime state is best-effort and reported as `unknown` if Docker is unreachable, while all other fields are still shown and the command exits successfully.
+
+It also reports the following four items (each falls back to an explicit "unknown" value without blocking the other output when it cannot be determined):
+
+- **Ruby version** (`ruby` line): the ENV `RUBY_VERSION` detected from the base image at `generate` time. `unknown` if it could not be detected.
+- **Plugin list** (`Plugins:` section): installed plugin names under `plugins/`, together with tracked origin URL/ref from `.rdc_plugins` when available (same format as `status`). Untracked, manually placed plugins are shown as `[manual]`.
+- **DB container runtime state** (`db_state`/`db_started_at` in the `Runtime:` section): the DB service container's runtime state, determined independently of the redmine container, best-effort.
+- **DB connection info** (`Database:` section): host (`db`) and internal port (`5432`) only. The database name, username, password, and any other credentials are deliberately not reported, since publishing them would otherwise hand an attacker a head start on brute-forcing the database if the port is published. The published port is also shown if `postgres_publish_port` is set. The whole section is omitted if `generate` hasn't completed yet.
 
 If the workspace hasn't been initialized (or has been cleaned), `info` fails; with `--json`, the failure is reported as JSON on stdout instead of plain text on stderr, so scripts can parse either the success or the error shape the same way.
 

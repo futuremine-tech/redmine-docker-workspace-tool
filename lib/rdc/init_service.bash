@@ -435,24 +435,6 @@ init_service_run() {
   return 0
 }
 
-# init_service_resolve_context()
-# mode、source、target、product、tag を確定し InitContext を返す
-# args: argv...
-# stdout: InitContext (key=value lines)
-# returns: 0 on success, 1 on failure
-init_service_resolve_context() {
-  # Delegate to run for context resolution (simplified)
-  init_service_run "$@"
-}
-
-# init_service_reset_downstream_states_if_reinit()
-# 同一モード再実行時に下流ステップ状態を pending に戻す
-# args: workspace_path
-init_service_reset_downstream_states_if_reinit() {
-  local workspace_path="${1:?workspace_path required}"
-  state_store_reset_after_reinit "$workspace_path"
-}
-
 # init_service_list_tags()
 # 対応 4 リポジトリのタグ一覧を表示する
 # semver モード (--list) では Redmine 系を RDC-REQ-F1309 の 7.0.0 閾値と一致させて振り分け表示する
@@ -561,7 +543,7 @@ print(json.load(sys.stdin).get('next') or '')
 }
 
 # ---- init --list/--list-all --json (RDC-REQ-F1431〜F1434) ----
-# 設計: develop/docs/1A-DESIGN-F1415-auto-and-json-outputs.md 3節
+# 設計: develop/docs/1A-DESIGN-F1465-auto-and-json-outputs.md 3節
 # JSON構築は他のJSON出力箇所（info/status）の「jq不使用・文字列連結」方針から意図的に外れ、
 # python3のjson.dumpsで組み立てる（このファイル自体が既にDocker Hub APIパースでpython3必須
 # 依存であり、タグ数が数十〜100件超になりうるため文字列連結より安全と判断。1A-DESIGN 3.1節

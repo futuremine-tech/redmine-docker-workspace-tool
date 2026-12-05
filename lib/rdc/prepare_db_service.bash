@@ -581,39 +581,3 @@ prepare_db_service_confirm_destructive_reprepare_db() {
   fi
   return 0
 }
-
-# prepare_db_service_target_image_exists()
-# 次手順案内のため、target image が利用可能かを判定する
-# args: workspace_path
-# returns: 0 if image exists and is current enough, 1 otherwise
-prepare_db_service_target_image_exists() {
-  local workspace_path="${1:?workspace_path required}"
-
-  # Reuse status判定が利用可能なら同じロジックを使う
-  if declare -F status_service_check_target_image_exists > /dev/null; then
-    status_service_check_target_image_exists "$workspace_path"
-    return $?
-  fi
-
-  local compose_file="$workspace_path/docker-compose.yml"
-  if [[ ! -f "$compose_file" ]]; then
-    return 1
-  fi
-
-  local image_name
-  image_name=$(awk '
-    /^  redmine:/ { in_svc=1; next }
-    /^  [a-zA-Z_]/ { in_svc=0 }
-    in_svc && /image:/ {
-      sub(/.*image:[[:space:]]*/, "")
-      gsub(/"/, "")
-      print; exit
-    }
-  ' "$compose_file" 2>/dev/null || true)
-
-  if [[ -z "$image_name" ]]; then
-    image_name="$(basename "$workspace_path")-redmine"
-  fi
-
-  docker image inspect "$image_name" > /dev/null 2>&1
-}

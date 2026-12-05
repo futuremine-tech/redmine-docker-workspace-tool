@@ -23,6 +23,7 @@ Read-only snapshot of workspace information, intended for external tooling that 
   "product": "redmine",
   "base_image_tag": "futuremine/redmine:6.0.3",
   "redmine_version": "6.0.3",
+  "ruby_version": "4.0.10",
   "image": "futuremine/redmine:6.0.3",
   "redmine_bind": "127.0.0.1:38080",
   "relative_url_root": "",
@@ -33,6 +34,10 @@ Read-only snapshot of workspace information, intended for external tooling that 
     "migrate": "done",
     "check": "done"
   },
+  "plugins": [
+    {"name": "redmineup_tags", "source": "https://example.com/redmineup_tags.git", "ref": "v2.1.0"},
+    {"name": "manually_placed_plugin", "source": null, "ref": null}
+  ],
   "verification": {
     "status": "passed",
     "verified_at": "2026-08-17T02:00:00Z",
@@ -40,12 +45,21 @@ Read-only snapshot of workspace information, intended for external tooling that 
   },
   "runtime": {
     "state": "running",
-    "started_at": "2026-08-17T02:05:11Z"
+    "started_at": "2026-08-17T02:05:11Z",
+    "db": {
+      "state": "running",
+      "started_at": "2026-08-17T02:05:09Z"
+    }
+  },
+  "db_connection": {
+    "host": "db",
+    "port": 5432,
+    "published_port": 55432
   }
 }
 ```
 
-`base_image_tag` is the full reference of the base image actually used (e.g. `futuremine/redmine:7.0.0`, or exactly what was passed to `--base-image` when the workspace was created that way) — the same value regardless of which input mode created the workspace. `redmine_version` reports the actually detected Redmine/RedMica version (see [Version and base image detection](REFERENCE.md#generate--generate-docker-configuration) in the main reference), falling back internally to the raw target tag when not yet detected (e.g. workspaces generated before this field existed). `verification` is omitted down to `{"status": "not_completed"}` before `check` has run. `runtime.state` is `running`, `stopped`, or `unknown` (Docker unreachable); `started_at` is present only when `state` is `running`.
+`base_image_tag` is the full reference of the base image actually used (e.g. `futuremine/redmine:7.0.0`, or exactly what was passed to `--base-image` when the workspace was created that way) — the same value regardless of which input mode created the workspace. `redmine_version` reports the actually detected Redmine/RedMica version (see [Version and base image detection](REFERENCE.md#generate--generate-docker-configuration) in the main reference), falling back internally to the raw target tag when not yet detected (e.g. workspaces generated before this field existed). `ruby_version` is the Ruby version detected from the base image at `generate` time, or `unknown` if it couldn't be detected. `plugins` lists installed plugins under `plugins/`; tracked plugins (via `.rdc_plugins`) have `source`/`ref` populated, untracked manually-placed plugins have both as `null` (empty array if none installed). `verification` is omitted down to `{"status": "not_completed"}` before `check` has run. `runtime.state` is `running`, `stopped`, or `unknown` (Docker unreachable); `started_at` is present only when `state` is `running`. `runtime.db` reports the DB service container's state, determined independently of the redmine container (`runtime.state`). `db_connection` holds only `host`/`port`/`published_port` — deliberately not `database`/`username`/`password`, since reporting them would hand an attacker a head start on brute-forcing the database if the port is published; `published_port` is present only when `postgres_publish_port` is set, and the whole `db_connection` key is absent if `generate` hasn't completed yet.
 
 **On error** (workspace not initialized, or cleaned):
 

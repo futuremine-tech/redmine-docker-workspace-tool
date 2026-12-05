@@ -128,9 +128,31 @@ info_service_collect_fields() {
   fi
 
   local runtime_lines
-  mapfile -t runtime_lines < <(info_service_get_runtime_state "$workspace_path")
+  mapfile -t runtime_lines < <(info_service_get_runtime_state "$workspace_path" "redmine")
   INFO_RUNTIME_STATE="${runtime_lines[0]:-unknown}"
   INFO_RUNTIME_STARTED_AT="${runtime_lines[1]:-}"
+
+  # RDC-REQ-F1458: ruby_version が未保存・unknownの場合も unknown として明示する
+  INFO_RUBY_VERSION="${RDC_STATE_ruby_version:-unknown}"
+
+  # RDC-REQ-F1459: plugins/配下の一覧（TSV: name\tgit_url\tref）をそのまま保持する
+  INFO_PLUGINS=$(status_service_collect_plugins "$workspace_path")
+
+  # RDC-REQ-F1460: dbサービスコンテナ単体の稼働状態（redmineとは独立にベストエフォート取得）
+  local db_runtime_lines
+  mapfile -t db_runtime_lines < <(info_service_get_runtime_state "$workspace_path" "db")
+  INFO_DB_RUNTIME_STATE="${db_runtime_lines[0]:-unknown}"
+  INFO_DB_RUNTIME_STARTED_AT="${db_runtime_lines[1]:-}"
+
+  # RDC-REQ-F1461: DB接続情報はcompose_renderer.bash/dbdump_service.bashが固定生成する値と
+  # 同じものを返す。generate未完了（docker-compose.yml不在）時は接続先が存在しないため省略する。
+  INFO_DB_CONNECTION_AVAILABLE=false
+  if [[ -f "$workspace_path/docker-compose.yml" ]]; then
+    INFO_DB_CONNECTION_AVAILABLE=true
+    INFO_DB_HOST="db"
+    INFO_DB_PORT="5432"
+    INFO_DB_PUBLISHED_PORT="${RDC_STATE_postgres_publish_port:-}"
+  fi
 }
 
 # info_service_load_manifest_summary()
@@ -149,27 +171,49 @@ info_service_load_manifest_summary() {
 }
 
 # info_service_get_runtime_state()
-# redmine サービスコンテナ単体の稼働状態・起動日時をベストエフォートで取得する (RDC-REQ-F1404)
-# args: workspace_path
+# 指定サービス（redmine|db）のコンテナ単体の稼働状態・起動日時をベストエフォートで取得する
+# (RDC-REQ-F1404, RDC-REQ-F1460)
+# args: workspace_path, service_name (redmine|db)
 # stdout: 1行目 state(running/stopped/unknown), 2行目 started_at（running時のみ）
 # returns: 0 always
 info_service_get_runtime_state() {
   local workspace_path="${1:?workspace_path required}"
+  local service_name="${2:?service_name required}"
 
-  if [[ -n "${RDC_MOCK_CONTAINER_STARTED_AT:-}" ]]; then
-    echo "running"
-    echo "${RDC_MOCK_CONTAINER_STARTED_AT}"
-    return 0
-  fi
-  if [[ -n "${RDC_MOCK_REDMINE_RUNNING:-}" ]]; then
-    if [[ "${RDC_MOCK_REDMINE_RUNNING}" == "true" ]]; then
-      echo "running"
-      echo ""
-    else
-      echo "stopped"
-    fi
-    return 0
-  fi
+  case "$service_name" in
+    redmine)
+      if [[ -n "${RDC_MOCK_CONTAINER_STARTED_AT:-}" ]]; then
+        echo "running"
+        echo "${RDC_MOCK_CONTAINER_STARTED_AT}"
+        return 0
+      fi
+      if [[ -n "${RDC_MOCK_REDMINE_RUNNING:-}" ]]; then
+        if [[ "${RDC_MOCK_REDMINE_RUNNING}" == "true" ]]; then
+          echo "running"
+          echo ""
+        else
+          echo "stopped"
+        fi
+        return 0
+      fi
+      ;;
+    db)
+      if [[ -n "${RDC_MOCK_DB_CONTAINER_STARTED_AT:-}" ]]; then
+        echo "running"
+        echo "${RDC_MOCK_DB_CONTAINER_STARTED_AT}"
+        return 0
+      fi
+      if [[ -n "${RDC_MOCK_DB_RUNNING:-}" ]]; then
+        if [[ "${RDC_MOCK_DB_RUNNING}" == "true" ]]; then
+          echo "running"
+          echo ""
+        else
+          echo "stopped"
+        fi
+        return 0
+      fi
+      ;;
+  esac
   if [[ -n "${RDC_MOCK_COMPOSE_RUNNING:-}" ]]; then
     if [[ "${RDC_MOCK_COMPOSE_RUNNING}" == "true" ]]; then
       echo "running"
@@ -196,7 +240,7 @@ info_service_get_runtime_state() {
   project_name="$(basename "$workspace_path")"
   container_id=$(cd "$workspace_path" && docker ps \
     --filter "label=com.docker.compose.project=${project_name}" \
-    --filter "label=com.docker.compose.service=redmine" \
+    --filter "label=com.docker.compose.service=${service_name}" \
     --filter "status=running" \
     --format '{{.ID}}' 2>/dev/null | head -1)
   started_at=""
@@ -220,6 +264,7 @@ info_service_render_human() {
     echo "base_image: ${INFO_BASE_IMAGE_TAG}"
   fi
   echo "version:    ${INFO_REDMINE_VERSION}"
+  echo "ruby:       ${INFO_RUBY_VERSION}"
   if [[ -n "$INFO_IMAGE" ]]; then
     echo "image:      ${INFO_IMAGE}"
   else
@@ -234,6 +279,18 @@ info_service_render_human() {
   printf "  %-12s %s\n" "migrate"    "$INFO_STEP_MIGRATE"
   printf "  %-12s %s\n" "check"      "$INFO_STEP_CHECK"
   echo ""
+  # RDC-REQ-F1459: status の既存表示と完全に同一の書式にする
+  local plugin_count=0
+  echo "Plugins:"
+  while IFS=$'\t' read -r plugin_name git_url ref; do
+    [[ -z "$plugin_name" ]] && continue
+    plugin_count=$((plugin_count + 1))
+    status_service_render_plugin_line "$plugin_name" "$git_url" "$ref"
+  done <<< "$INFO_PLUGINS"
+  if [[ "$plugin_count" -eq 0 ]]; then
+    echo "  (no plugins installed)"
+  fi
+  echo ""
   echo "Verification:"
   if [[ "$INFO_STEP_CHECK" == "done" ]]; then
     echo "  status:             ${INFO_VERIFICATION_STATUS}"
@@ -247,6 +304,20 @@ info_service_render_human() {
   echo "  state:        ${INFO_RUNTIME_STATE}"
   if [[ "$INFO_RUNTIME_STATE" == "running" && -n "$INFO_RUNTIME_STARTED_AT" ]]; then
     echo "  started_at:   ${INFO_RUNTIME_STARTED_AT}"
+  fi
+  echo "  db_state:        ${INFO_DB_RUNTIME_STATE}"
+  if [[ "$INFO_DB_RUNTIME_STATE" == "running" && -n "$INFO_DB_RUNTIME_STARTED_AT" ]]; then
+    echo "  db_started_at:   ${INFO_DB_RUNTIME_STARTED_AT}"
+  fi
+
+  if [[ "$INFO_DB_CONNECTION_AVAILABLE" == "true" ]]; then
+    echo ""
+    echo "Database:"
+    echo "  host:            ${INFO_DB_HOST}"
+    echo "  port:            ${INFO_DB_PORT}"
+    if [[ -n "$INFO_DB_PUBLISHED_PORT" ]]; then
+      echo "  published_port:  ${INFO_DB_PUBLISHED_PORT}"
+    fi
   fi
 }
 
@@ -273,6 +344,56 @@ info_service_render_json() {
     runtime_json="    \"state\": \"${INFO_RUNTIME_STATE}\""
   fi
 
+  local db_runtime_json
+  if [[ "$INFO_DB_RUNTIME_STATE" == "running" ]]; then
+    db_runtime_json="      \"state\": \"running\",
+      \"started_at\": \"${INFO_DB_RUNTIME_STARTED_AT}\""
+  else
+    db_runtime_json="      \"state\": \"${INFO_DB_RUNTIME_STATE}\""
+  fi
+
+  # RDC-REQ-F1459: プラグイン一覧をJSON配列として組み立てる（追跡情報なしはsource/refともにnull）
+  local plugins_json=""
+  local plugin_name git_url ref plugin_entry
+  while IFS=$'\t' read -r plugin_name git_url ref; do
+    [[ -z "$plugin_name" ]] && continue
+    local source_json="null" ref_json="null"
+    [[ -n "$git_url" ]] && source_json="\"${git_url}\""
+    [[ -n "$ref" ]] && ref_json="\"${ref}\""
+    plugin_entry="    {\"name\": \"${plugin_name}\", \"source\": ${source_json}, \"ref\": ${ref_json}}"
+    if [[ -z "$plugins_json" ]]; then
+      plugins_json="$plugin_entry"
+    else
+      plugins_json="${plugins_json},
+${plugin_entry}"
+    fi
+  done <<< "$INFO_PLUGINS"
+
+  local plugins_array
+  if [[ -z "$plugins_json" ]]; then
+    plugins_array="[]"
+  else
+    plugins_array="[
+${plugins_json}
+  ]"
+  fi
+
+  local db_connection_json=""
+  if [[ "$INFO_DB_CONNECTION_AVAILABLE" == "true" ]]; then
+    local published_port_line=""
+    if [[ -n "$INFO_DB_PUBLISHED_PORT" ]]; then
+      published_port_line=",
+    \"published_port\": ${INFO_DB_PUBLISHED_PORT}"
+    fi
+    # RDC-REQ-F1461: データベース名・ユーザー名は、ポート公開時の総当たり・辞書攻撃の
+    # 手がかりとなるため含めない（00C21-REQUIREMENTS-CHANGE-db-connection-info-minimize.md）。
+    db_connection_json=",
+  \"db_connection\": {
+    \"host\": \"${INFO_DB_HOST}\",
+    \"port\": ${INFO_DB_PORT}${published_port_line}
+  }"
+  fi
+
   cat <<EOF
 {
   "workspace_path": "${INFO_WORKSPACE_PATH}",
@@ -280,6 +401,7 @@ info_service_render_json() {
   "product": "${INFO_PRODUCT}",
   "base_image_tag": "${INFO_BASE_IMAGE_TAG}",
   "redmine_version": "${INFO_REDMINE_VERSION}",
+  "ruby_version": "${INFO_RUBY_VERSION}",
   "image": ${image_json},
   "redmine_bind": "${INFO_BIND}",
   "relative_url_root": "${INFO_RELATIVE_URL_ROOT}",
@@ -290,12 +412,16 @@ info_service_render_json() {
     "migrate": "${INFO_STEP_MIGRATE}",
     "check": "${INFO_STEP_CHECK}"
   },
+  "plugins": ${plugins_array},
   "verification": {
 ${verification_json}
   },
   "runtime": {
-${runtime_json}
-  }
+${runtime_json},
+    "db": {
+${db_runtime_json}
+    }
+  }${db_connection_json}
 }
 EOF
 }

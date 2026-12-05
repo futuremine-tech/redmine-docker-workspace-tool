@@ -120,6 +120,35 @@ teardown() {
   echo "$output" | grep -q "15432"
 }
 
+# RDC-REQ-F1462: db-bind-host 未指定時は既定でループバック(127.0.0.1)にバインドされる
+@test "[RDC-REQ-F1462] ComposeRenderer: RDC_PG_BIND_HOST 未指定時は既定で127.0.0.1にバインドされる" {
+  export RDC_WORKSPACE_PATH="$WS"
+  export RDC_PG_PUBLISH_PORT="15432"
+  run compose_renderer_render_compose
+  [ "$status" -eq 0 ]
+  echo "$output" | grep -q '"127.0.0.1:15432:5432"'
+}
+
+# RDC-REQ-F1462: RDC_PG_BIND_HOST を指定するとそのホストでバインドされる
+@test "[RDC-REQ-F1462] ComposeRenderer: RDC_PG_BIND_HOST を指定するとそのホストでバインドされる" {
+  export RDC_WORKSPACE_PATH="$WS"
+  export RDC_PG_PUBLISH_PORT="15432"
+  export RDC_PG_BIND_HOST="0.0.0.0"
+  run compose_renderer_render_compose
+  [ "$status" -eq 0 ]
+  echo "$output" | grep -q '"0.0.0.0:15432:5432"'
+}
+
+# RDC-REQ-F1462: DB非公開時はRDC_PG_BIND_HOST指定有無に関わらずportsセクション自体が生成されない（回帰確認）
+@test "[RDC-REQ-F1462] ComposeRenderer: db-publish-port未指定時はbind-host指定有無に関わらずportsセクションが生成されない" {
+  export RDC_WORKSPACE_PATH="$WS"
+  export RDC_PG_PUBLISH_PORT=""
+  export RDC_PG_BIND_HOST="0.0.0.0"
+  run compose_renderer_render_compose
+  [ "$status" -eq 0 ]
+  ! echo "$output" | grep -q "5432:"
+}
+
 # RDC-REQ-F0910F: 通常 up で bundle install が走らない構成を生成する
 @test "[RDC-REQ-F0910F] ComposeRenderer: 通常 up で bundle install が走らない構成を生成する" {
   export RDC_WORKSPACE_PATH="$WS"

@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # test/bats/rdw_generate.bats
 # 結合テスト: generate サブコマンド
-# 根拠要件: RDC-REQ-F0910C, RDC-REQ-F0915, RDC-REQ-F0916, RDC-REQ-F0310, RDC-REQ-F0314, RDC-REQ-F0315
+# 根拠要件: RDC-REQ-F0606D, RDC-REQ-F1471, RDC-REQ-F0915, RDC-REQ-F0916, RDC-REQ-F0310, RDC-REQ-F0314, RDC-REQ-F0315
 
 source test/helpers/rdw_helpers.sh
 
@@ -37,21 +37,20 @@ teardown() {
   echo "$output" | grep -qv -- "--reason"
 }
 
-# RDC-REQ-F0910C: plugin 後付け後の再 build/migrate/check 再実行前提を壊さない
-@test "[RDC-REQ-F0910C] generate: plugin 後付け後の再 generate が再 build/migrate/check 前提を保つ" {
-  # generate 完了済みの状態から plugins 追加後に再実行
+# RDC-REQ-F0606D: generate の再実行が成功した場合、下流の migrate/check を pending へ戻す
+@test "[RDC-REQ-F0606D] generate: 再 generate 成功時は migrate/check の状態が pending に戻る" {
   rdw_init_state "$WS" \
     "workspace_initialized=true" "mode=passenger" "product=redmine" \
     "target_image_tag=6.1.2" "init_status=done" "dbdump_status=done" \
     "generate_status=done" "import_status=done" "migrate_status=done" "check_status=done"
-  mkdir -p "$WS/plugins/new_plugin"
   cd "$WS"
   export RDC_ALLOW_MOCK=1
   export RDC_MOCK_SKIP_IMAGE_EXTRACT=1
   run rdw generate --force
   [ "$status" -eq 0 ]
-  # generate 再実行後は migrate/check が pending に戻る
   val=$(rdw_read_state "$WS" "migrate_status")
+  [ "$val" = "pending" ]
+  val=$(rdw_read_state "$WS" "check_status")
   [ "$val" = "pending" ]
   unset RDC_MOCK_SKIP_IMAGE_EXTRACT
 }
@@ -103,6 +102,49 @@ teardown() {
   echo "$output" | grep -q "redmine"
   echo "$output" | grep -qi "/"
   echo "$output" | grep -qi "example\|Example\|--relative-url-root /redmine"
+}
+
+# ---- db-bind-host ----
+
+# RDC-REQ-F1462: generate --help に --db-bind-host が含まれる
+@test "[RDC-REQ-F1462] generate --help: --db-bind-host が Usage に含まれる" {
+  run rdw generate --help
+  [ "$status" -eq 0 ]
+  echo "$output" | grep -q -- "--db-bind-host"
+}
+
+# RDC-REQ-F1462: --db-bind-host を指定すると docker-compose.yml の DB 公開ポートがそのホストにバインドされる
+@test "[RDC-REQ-F1462] generate: --db-bind-host 0.0.0.0 --db-publish-port 15432 を指定すると docker-compose.yml に反映される" {
+  cd "$WS"
+  run rdw generate --db-publish-port 15432 --db-bind-host 0.0.0.0
+  [ "$status" -eq 0 ]
+  grep -q '"0.0.0.0:15432:5432"' "$WS/docker-compose.yml"
+}
+
+# RDC-REQ-F1462: --db-bind-host 省略・--db-publish-port 指定時は既定でループバック(127.0.0.1)にバインドされる
+@test "[RDC-REQ-F1462] generate: --db-bind-host 省略・--db-publish-port 指定時は既定で127.0.0.1にバインドされる" {
+  cd "$WS"
+  run rdw generate --db-publish-port 15432
+  [ "$status" -eq 0 ]
+  grep -q '"127.0.0.1:15432:5432"' "$WS/docker-compose.yml"
+}
+
+# RDC-REQ-F1462: --db-bind-host を指定すると .rdc_state に postgres_bind_host が保存される
+@test "[RDC-REQ-F1462] generate: --db-bind-host 0.0.0.0 を指定すると .rdc_state に postgres_bind_host=0.0.0.0 が保存される" {
+  cd "$WS"
+  run rdw generate --db-publish-port 15432 --db-bind-host 0.0.0.0
+  [ "$status" -eq 0 ]
+  val=$(rdw_read_state "$WS" "postgres_bind_host")
+  [ "$val" = "0.0.0.0" ]
+}
+
+# RDC-REQ-F1462: --db-bind-host 未指定時も .rdc_state に既定値127.0.0.1がpostgres_bind_hostとして保存される
+@test "[RDC-REQ-F1462] generate: --db-bind-host 未指定時も .rdc_state に postgres_bind_host=127.0.0.1 が保存される" {
+  cd "$WS"
+  run rdw generate
+  [ "$status" -eq 0 ]
+  val=$(rdw_read_state "$WS" "postgres_bind_host")
+  [ "$val" = "127.0.0.1" ]
 }
 
 # ---- compose 稼働中ガード ----
@@ -320,8 +362,8 @@ teardown() {
   unset RDC_MOCK_SKIP_IMAGE_EXTRACT
 }
 
-# RDC-REQ-F0910C: pull 失敗でもローカルイメージから config を準備する
-@test "[RDC-REQ-F0910C] generate: pull 失敗時も config ファイルを生成する" {
+# RDC-REQ-F1471: pull 失敗でもローカルイメージから config を準備する
+@test "[RDC-REQ-F1471] generate: pull 失敗時も config ファイルを生成する" {
   mkdir -p "$WS/mockbin"
   cat > "$WS/mockbin/docker" <<'EOF'
 #!/usr/bin/env bash
@@ -435,6 +477,71 @@ EOF
   unset RDC_MOCK_IMAGE_VERSION RDC_MOCK_BASE_IMAGE_DIGEST
 }
 
+# ---- ruby_version の .rdc_state 保存（RDC-REQ-F1458） ----
+
+# RDC-REQ-F1458: generate はイメージのENV RUBY_VERSIONを取得し ruby_version として .rdc_state へ保存する
+@test "[RDC-REQ-F1458] generate: ruby_version を .rdc_state へ保存する" {
+  mkdir -p "$WS/mockbin"
+  cat > "$WS/mockbin/docker" <<'EOF'
+#!/usr/bin/env bash
+set -eu
+cmd="${1:-}"
+shift || true
+case "$cmd" in
+  create) echo "mock-container" ;;
+  cp)
+    target="${@: -1}"
+    mkdir -p "$(dirname "$target")"
+    echo "dummy" > "$target"
+    ;;
+  *) exit 0 ;;
+esac
+EOF
+  chmod +x "$WS/mockbin/docker"
+  cd "$WS"
+  export PATH="$WS/mockbin:$PATH"
+  export RDC_ALLOW_MOCK=1
+  export RDC_THEMES_CONTAINER_PATH=/usr/src/redmine/themes
+  export RDC_MOCK_IMAGE_VERSION=7.0.4
+  export RDC_MOCK_BASE_IMAGE_DIGEST=sha256:dummydigest
+  export RDC_MOCK_RUBY_VERSION=4.0.10
+  run rdw generate
+  [ "$status" -eq 0 ]
+  grep -q "^ruby_version=4.0.10$" "$WS/.rdc_state"
+  unset RDC_MOCK_IMAGE_VERSION RDC_MOCK_BASE_IMAGE_DIGEST RDC_MOCK_RUBY_VERSION
+}
+
+# RDC-REQ-F1458: RUBY_VERSIONのモックが無い場合（取得不能相当）は ruby_version=unknown として保存する
+@test "[RDC-REQ-F1458] generate: RUBY_VERSIONが取得できない場合は ruby_version=unknown を保存する" {
+  mkdir -p "$WS/mockbin"
+  cat > "$WS/mockbin/docker" <<'EOF'
+#!/usr/bin/env bash
+set -eu
+cmd="${1:-}"
+shift || true
+case "$cmd" in
+  create) echo "mock-container" ;;
+  cp)
+    target="${@: -1}"
+    mkdir -p "$(dirname "$target")"
+    echo "dummy" > "$target"
+    ;;
+  *) exit 0 ;;
+esac
+EOF
+  chmod +x "$WS/mockbin/docker"
+  cd "$WS"
+  export PATH="$WS/mockbin:$PATH"
+  export RDC_ALLOW_MOCK=1
+  export RDC_THEMES_CONTAINER_PATH=/usr/src/redmine/themes
+  export RDC_MOCK_IMAGE_VERSION=7.0.4
+  export RDC_MOCK_BASE_IMAGE_DIGEST=sha256:dummydigest
+  run rdw generate
+  [ "$status" -eq 0 ]
+  grep -q "^ruby_version=unknown$" "$WS/.rdc_state"
+  unset RDC_MOCK_IMAGE_VERSION RDC_MOCK_BASE_IMAGE_DIGEST
+}
+
 # RDC-REQ-F1444: explicit（--base-image）モードでも、レンダリング用のproduct="explicit"とは独立に
 # 検出した製品種別が.rdc_stateのproductキー（空だったもの）へ書き込まれる
 @test "[RDC-REQ-F1444] generate: explicitモードでも検出した製品種別が.rdc_stateのproductへ書き込まれる" {
@@ -454,8 +561,8 @@ EOF
   unset RDC_MOCK_IMAGE_VERSION RDC_MOCK_DETECTED_PRODUCT
 }
 
-# RDC-REQ-F0910C: pull 失敗時はローカルイメージへフォールバックし、ローカルにも無ければ generate を失敗させる
-@test "[RDC-REQ-F0910C] generate: pull 失敗かつローカルイメージなしでは失敗する" {
+# RDC-REQ-F1471: pull 失敗時はローカルイメージへフォールバックし、ローカルにも無ければ generate を失敗させる
+@test "[RDC-REQ-F1471] generate: pull 失敗かつローカルイメージなしでは失敗する" {
   mkdir -p "$WS/mockbin"
   cat > "$WS/mockbin/docker" <<'EOF'
 #!/usr/bin/env bash

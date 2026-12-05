@@ -127,6 +127,7 @@ generate_service_run() {
       echo "  --bind-host HOST     Redmine bind host (default: 127.0.0.1)"
       echo "  --bind-port PORT     Redmine host port (default: auto-detected 38080+)"
       echo "  --db-publish-port PORT  PostgreSQL host port (default: not published)"
+      echo "  --db-bind-host HOST   PostgreSQL bind host when published (default: 127.0.0.1)"
       echo "  --relative-url-root PATH  Redmine subpath (e.g. /redmine). Omit for root (/)."
       echo "  --extra-config-mount FILENAME  Bind mount config/FILENAME into the container (repeatable)"
       echo "  --deployment         Use Gemfile.lock for reproducible bundle install (F0205)"
@@ -162,6 +163,8 @@ generate_service_run() {
   local bind_host="127.0.0.1"
   local bind_port=""
   local pg_publish_port=""
+  # RDC-REQ-F1462: PostgreSQL公開ポートのバインド先ホスト。未指定時はループバック限定
+  local db_bind_host="127.0.0.1"
   local relative_url_root=""
   local deployment_flag=false
   local log_stdout_flag=false
@@ -178,6 +181,8 @@ generate_service_run() {
       --bind-port=*) bind_port="${args[$i]#--bind-port=}"; ((i+=1)) ;;
       --db-publish-port) pg_publish_port="${args[$((i+1))]}"; ((i+=2)) ;;
       --db-publish-port=*) pg_publish_port="${args[$i]#--db-publish-port=}"; ((i+=1)) ;;
+      --db-bind-host) db_bind_host="${args[$((i+1))]}"; ((i+=2)) ;;
+      --db-bind-host=*) db_bind_host="${args[$i]#--db-bind-host=}"; ((i+=1)) ;;
       --relative-url-root) relative_url_root="${args[$((i+1))]}"; ((i+=2)) ;;
       --relative-url-root=*) relative_url_root="${args[$i]#--relative-url-root=}"; ((i+=1)) ;;
       --extra-config-mount) extra_config_mounts+=("${args[$((i+1))]}"); ((i+=2)) ;;
@@ -317,6 +322,7 @@ generate_service_run() {
   export RDC_TARGET_IMAGE_TAG="$tag"
   export RDC_REDMINE_BIND="$redmine_bind"
   export RDC_PG_PUBLISH_PORT="$pg_publish_port"
+  export RDC_PG_BIND_HOST="$db_bind_host"
   export RDC_RELATIVE_URL_ROOT="$relative_url_root"
   export RDC_GENERATE_ID="$generate_completed_at"
   export RDC_LOG_STDOUT="$log_stdout_flag"
@@ -388,6 +394,7 @@ generate_service_run() {
   state_store_save_many "$workspace" \
     "redmine_bind=${redmine_bind}" \
     "postgres_publish_port=${pg_publish_port}" \
+    "postgres_bind_host=${db_bind_host}" \
     "relative_url_root=${relative_url_root}" \
     "extra_config_mounts=${extra_config_mounts_joined}" \
     "generate_completed_at=${generate_completed_at}" \
@@ -499,16 +506,6 @@ generate_service_ensure_secret_key_base() {
   local secret_key_base
   secret_key_base=$(openssl rand -hex 64)
   echo "SECRET_KEY_BASE=${secret_key_base}" >> "$env_file"
-}
-
-# generate_service_resolve_publish_ports()
-# Redmine / PostgreSQL の公開ポートを確定し PortPlan を返す
-# stdout: PortPlan (key=value lines)
-generate_service_resolve_publish_ports() {
-  local bind_port
-  bind_port=$(_generate_service_find_free_port 38080)
-  echo "redmine_bind=127.0.0.1:${bind_port}"
-  echo "postgres_publish_port="
 }
 
 # generate_service_prepare_plugins()
@@ -681,6 +678,7 @@ generate_service_extract_configuration_example() {
     generate_service_write_additional_environment_rb "$config_dir"
     state_store_save "$workspace_path" "redmine_version" "unknown"
     state_store_save "$workspace_path" "base_image_digest" "unknown"
+    state_store_save "$workspace_path" "ruby_version" "unknown"
     logger_info "Mock: skipping configuration extract from image (RDC_MOCK_SKIP_IMAGE_EXTRACT=1)"
     return 0
   fi
@@ -717,6 +715,18 @@ generate_service_extract_configuration_example() {
       "$image_name" 2>/dev/null || echo "unknown")
   fi
   state_store_save "$workspace_path" "base_image_digest" "$base_image_digest"
+
+  # RDC-REQ-F1458: ENV RUBY_VERSIONはビルド時に自己検証済みの値であり、docker inspectのみで
+  # 取得できる（コンテナの作成・起動は不要）。base_image_digestの取得と同タイミングで行う。
+  local ruby_version="unknown"
+  if [[ -n "${RDC_MOCK_RUBY_VERSION:-}" ]]; then
+    ruby_version="$RDC_MOCK_RUBY_VERSION"
+  elif [[ "${RDC_ALLOW_MOCK:-}" != "1" ]]; then
+    ruby_version=$(docker inspect --format '{{json .Config.Env}}' "$image_name" 2>/dev/null | \
+      grep -o '"RUBY_VERSION=[^"]*"' | sed -E 's/"RUBY_VERSION=([^"]*)"/\1/' || true)
+    [[ -z "$ruby_version" ]] && ruby_version="unknown"
+  fi
+  state_store_save "$workspace_path" "ruby_version" "$ruby_version"
 
   # Create temporary container and copy configuration.yml.example
   container_id=$(docker create "$image_name" /bin/sh 2>/dev/null) || {

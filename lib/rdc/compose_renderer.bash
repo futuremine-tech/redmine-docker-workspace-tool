@@ -161,6 +161,7 @@ EOF
 # docker-compose.yml 内容を標準出力へ返す
 # context env vars: RDC_WORKSPACE_PATH, RDC_PRODUCT, RDC_TARGET_IMAGE_TAG,
 #                   RDC_REDMINE_BIND (e.g. 127.0.0.1:38080), RDC_PG_PUBLISH_PORT (optional),
+#                   RDC_PG_BIND_HOST (default 127.0.0.1; used only when RDC_PG_PUBLISH_PORT is set),
 #                   RDC_CONTAINER_GID (generate 実行ユーザーの GID; 未指定時は id -g で取得),
 #                   RDC_THEMES_CONTAINER_PATH, RDC_RELATIVE_URL_ROOT,
 #                   RDC_EXTRA_CONFIG_MOUNTS (comma-separated config/ 配下の相対ファイル名, optional)
@@ -170,6 +171,8 @@ compose_renderer_render_compose() {
   local tag="${RDC_TARGET_IMAGE_TAG:-latest}"
   local redmine_bind="${RDC_REDMINE_BIND:-127.0.0.1:38080}"
   local pg_publish_port="${RDC_PG_PUBLISH_PORT:-}"
+  # RDC-REQ-F1462: PostgreSQL公開ポートのバインド先ホスト。未指定時はループバック限定
+  local pg_bind_host="${RDC_PG_BIND_HOST:-127.0.0.1}"
   local relative_url_root="${RDC_RELATIVE_URL_ROOT:-}"
   local themes_container_path="${RDC_THEMES_CONTAINER_PATH:-/usr/src/redmine/themes}"
   local container_gid="${RDC_CONTAINER_GID:-$(id -g)}"
@@ -187,7 +190,7 @@ compose_renderer_render_compose() {
   local pg_ports_section=""
   if [[ -n "$pg_publish_port" ]]; then
     pg_ports_section="    ports:
-      - \"${pg_publish_port}:5432\""
+      - \"${pg_bind_host}:${pg_publish_port}:5432\""
   fi
 
   # Build environment section (DB password mapping, SECRET_KEY_BASE, optional RAILS_RELATIVE_URL_ROOT)
@@ -302,18 +305,5 @@ else
     run Rails.application
   end
 end
-EOF
-}
-
-# compose_renderer_render_env()
-# .env 内容を標準出力へ返す
-# context env vars: RDC_PRODUCT, RDC_TARGET_IMAGE_TAG, RDC_DB_PASSWORD
-compose_renderer_render_env() {
-  local product="${RDC_PRODUCT:-redmine}"
-  local tag="${RDC_TARGET_IMAGE_TAG:-latest}"
-  local db_password="${RDC_DB_PASSWORD:-redmine}"
-
-  cat <<EOF
-DB_PASSWORD=${db_password}
 EOF
 }

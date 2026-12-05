@@ -3,7 +3,7 @@
 # 結合テスト: init サブコマンド（passenger / workspace モード）
 # 根拠要件: RDC-REQ-F0904, RDC-REQ-F0905, RDC-REQ-F0906, RDC-REQ-F0810, RDC-REQ-F0954, RDC-REQ-F0955, RDC-REQ-F0956
 # RDC-REQ-F1431〜F1434（init --list/--list-all --json）、RDC-REQ-F0988〜F0990（テスト要件）
-# 設計: develop/docs/1A-DESIGN-F1415-auto-and-json-outputs.md 3節
+# 設計: develop/docs/1A-DESIGN-F1465-auto-and-json-outputs.md 3節
 
 source test/helpers/rdw_helpers.sh
 

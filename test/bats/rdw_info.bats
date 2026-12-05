@@ -275,6 +275,277 @@ EOF
   echo "$output" | grep -q "version:.*7.0.4"
 }
 
+# ---- InfoService#run: Rubyバージョン出力 (RDC-REQ-F1458) ----
+
+# RDC-REQ-F1458: ruby_version が .rdc_state にある場合は info（人間可読）に出力する
+@test "[RDC-REQ-F1458] info run: ruby_version が保存されている場合はその値を出力する" {
+  rdw_full_state_passenger "$WS"
+  echo "ruby_version=4.0.10" >> "$WS/.rdc_state"
+  cd "$WS"
+  run rdw info
+  [ "$status" -eq 0 ]
+  echo "$output" | grep -q "^ruby:.*4.0.10$"
+}
+
+# RDC-REQ-F1458: info --json も同様に ruby_version を出力する
+@test "[RDC-REQ-F1458] info --json: ruby_version を出力する" {
+  rdw_full_state_passenger "$WS"
+  echo "ruby_version=4.0.10" >> "$WS/.rdc_state"
+  cd "$WS"
+  RDC_MOCK_REDMINE_RUNNING=false run rdw info --json
+  [ "$status" -eq 0 ]
+  echo "$output" | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['ruby_version'] == '4.0.10'"
+}
+
+# RDC-REQ-F1458: ruby_version が未保存（取得不能）の場合は unknown を出力し、他の出力項目を妨げない
+@test "[RDC-REQ-F1458] info run: ruby_version が未保存の場合は unknown を出力する" {
+  rdw_full_state_passenger "$WS"
+  cd "$WS"
+  run rdw info
+  [ "$status" -eq 0 ]
+  echo "$output" | grep -q "^ruby:.*unknown$"
+  echo "$output" | grep -q "Workspace Info"
+}
+
+# ---- InfoService#run: プラグイン一覧 (RDC-REQ-F1459) ----
+
+# RDC-REQ-F1459: 追跡情報のあるプラグインは名前・取得元URL・refを info に表示する
+@test "[RDC-REQ-F1459] info run: 追跡情報のあるプラグインは名前・取得元URL・refを表示する" {
+  rdw_full_state_passenger "$WS"
+  mkdir -p "$WS/plugins/tracked_plugin" "$WS/.rdc_plugins"
+  printf 'git_url=https://example.com/tracked_plugin.git\nref=v1.0.0\n' \
+    > "$WS/.rdc_plugins/tracked_plugin"
+  cd "$WS"
+  run rdw info
+  [ "$status" -eq 0 ]
+  echo "$output" | grep -q "Plugins:"
+  echo "$output" | grep -q "tracked_plugin"
+  echo "$output" | grep -q "https://example.com/tracked_plugin.git"
+  echo "$output" | grep -q "v1.0.0"
+}
+
+# RDC-REQ-F1459: 追跡情報のないプラグインは [manual] として表示する
+@test "[RDC-REQ-F1459] info run: 追跡情報のないプラグインは [manual] として表示する" {
+  rdw_full_state_passenger "$WS"
+  mkdir -p "$WS/plugins/manual_plugin"
+  touch "$WS/plugins/manual_plugin/init.rb"
+  cd "$WS"
+  run rdw info
+  [ "$status" -eq 0 ]
+  echo "$output" | grep -q "manual_plugin"
+  echo "$output" | grep -qi "\[manual\]"
+}
+
+# RDC-REQ-F1459: プラグイン未導入の場合はその旨を表示する
+@test "[RDC-REQ-F1459] info run: プラグイン未導入の場合は未導入である旨を表示する" {
+  rdw_full_state_passenger "$WS"
+  cd "$WS"
+  run rdw info
+  [ "$status" -eq 0 ]
+  echo "$output" | grep -qi "no plugins installed"
+}
+
+# RDC-REQ-F1459: info --json はプラグイン一覧を配列で出力し、追跡情報なしは null にする
+@test "[RDC-REQ-F1459] info --json: プラグイン一覧を name/source/ref で出力する" {
+  rdw_full_state_passenger "$WS"
+  mkdir -p "$WS/plugins/tracked_plugin" "$WS/.rdc_plugins"
+  printf 'git_url=https://example.com/tracked_plugin.git\nref=v1.0.0\n' \
+    > "$WS/.rdc_plugins/tracked_plugin"
+  mkdir -p "$WS/plugins/manual_plugin"
+  touch "$WS/plugins/manual_plugin/init.rb"
+  cd "$WS"
+  RDC_MOCK_REDMINE_RUNNING=false run rdw info --json
+  [ "$status" -eq 0 ]
+  echo "$output" | python3 -c "
+import json, sys
+d = json.load(sys.stdin)
+plugins = {p['name']: p for p in d['plugins']}
+assert plugins['tracked_plugin']['source'] == 'https://example.com/tracked_plugin.git'
+assert plugins['tracked_plugin']['ref'] == 'v1.0.0'
+assert plugins['manual_plugin']['source'] is None
+assert plugins['manual_plugin']['ref'] is None
+"
+}
+
+# RDC-REQ-F1459: プラグイン未導入時、info --json の plugins は空配列になる
+@test "[RDC-REQ-F1459] info --json: プラグイン未導入時は空配列を出力する" {
+  rdw_full_state_passenger "$WS"
+  cd "$WS"
+  RDC_MOCK_REDMINE_RUNNING=false run rdw info --json
+  [ "$status" -eq 0 ]
+  echo "$output" | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['plugins'] == []"
+}
+
+# RDC-REQ-F1459是正（回帰確認）: status の既存プラグイン一覧表示はinfo拡張後も変化しない
+@test "[RDC-REQ-F1459] status: プラグイン一覧の既存表示はinfo拡張後も変化しない（回帰確認）" {
+  rdw_full_state_passenger "$WS"
+  mkdir -p "$WS/plugins/tracked_plugin" "$WS/.rdc_plugins"
+  printf 'git_url=https://example.com/tracked_plugin.git\nref=v1.0.0\n' \
+    > "$WS/.rdc_plugins/tracked_plugin"
+  mkdir -p "$WS/plugins/manual_plugin"
+  touch "$WS/plugins/manual_plugin/init.rb"
+  cd "$WS"
+  run rdw status
+  [ "$status" -eq 0 ]
+  echo "$output" | grep -q "tracked_plugin"
+  echo "$output" | grep -q "https://example.com/tracked_plugin.git"
+  echo "$output" | grep -q "manual_plugin"
+  echo "$output" | grep -qi "\[manual\]"
+}
+
+# ---- InfoService#run: DBコンテナ稼働状態 (RDC-REQ-F1460) ----
+
+# RDC-REQ-F1460: dbコンテナ稼働中の場合、db_state/db_started_atを出力する（redmineの状態とは独立）
+@test "[RDC-REQ-F1460] info run: dbコンテナ稼働中の場合は db_state と起動日時を出力する" {
+  rdw_full_state_passenger "$WS"
+  cd "$WS"
+  RDC_MOCK_REDMINE_RUNNING=false RDC_MOCK_DB_CONTAINER_STARTED_AT="2026-08-17T02:05:09Z" run rdw info
+  [ "$status" -eq 0 ]
+  echo "$output" | grep -qi "stopped"
+  echo "$output" | grep -q "db_state:.*running"
+  echo "$output" | grep -q "2026-08-17T02:05:09Z"
+}
+
+# RDC-REQ-F1460: dbコンテナ停止中の場合は db_state: stopped を出力する
+@test "[RDC-REQ-F1460] info run: dbコンテナ停止中の場合は db_state: stopped を出力する" {
+  rdw_full_state_passenger "$WS"
+  cd "$WS"
+  RDC_MOCK_DB_RUNNING=false run rdw info
+  [ "$status" -eq 0 ]
+  echo "$output" | grep -q "db_state:.*stopped"
+}
+
+# RDC-REQ-F1460: Docker疎通不可時はdb_stateもunknownとなり、他の出力項目には影響しない
+@test "[RDC-REQ-F1460] info run: Docker疎通不可時は db_state も unknown になる" {
+  rdw_full_state_passenger "$WS"
+  cd "$WS"
+  RDC_MOCK_DOCKER_DAEMON_REACHABLE=false run rdw info
+  [ "$status" -eq 0 ]
+  echo "$output" | grep -q "db_state:.*unknown"
+  echo "$output" | grep -q "Workspace Info"
+}
+
+# RDC-REQ-F1460: info --json は runtime.db にネストしてstate/started_atを出力する
+@test "[RDC-REQ-F1460] info --json: runtime.db に db の稼働状態を出力する" {
+  rdw_full_state_passenger "$WS"
+  cd "$WS"
+  RDC_MOCK_REDMINE_RUNNING=false RDC_MOCK_DB_CONTAINER_STARTED_AT="2026-08-17T02:05:09Z" run rdw info --json
+  [ "$status" -eq 0 ]
+  echo "$output" | python3 -c "
+import json, sys
+d = json.load(sys.stdin)
+assert d['runtime']['db']['state'] == 'running'
+assert d['runtime']['db']['started_at'] == '2026-08-17T02:05:09Z'
+"
+}
+
+# ---- InfoService#run: DB接続情報 (RDC-REQ-F1461) ----
+
+# RDC-REQ-F1461: generate完了後、DB接続情報（ホスト・内部ポート）を出力する
+@test "[RDC-REQ-F1461] info run: generate完了後はDB接続情報を出力する" {
+  rdw_full_state_passenger "$WS"
+  rdw_info_write_compose_with_image "$WS" "futuremine/redmine:6.1.2"
+  cd "$WS"
+  run rdw info
+  [ "$status" -eq 0 ]
+  echo "$output" | grep -q "Database:"
+  echo "$output" | grep -q "host:.*db"
+  echo "$output" | grep -q "port:.*5432"
+}
+
+# RDC-REQ-F1461: データベース名・ユーザー名は認証試行の手がかりとなるため出力しない
+@test "[RDC-REQ-F1461] info run: データベース名・ユーザー名は出力に含まれない" {
+  rdw_full_state_passenger "$WS"
+  rdw_info_write_compose_with_image "$WS" "futuremine/redmine:6.1.2"
+  cd "$WS"
+  run rdw info
+  [ "$status" -eq 0 ]
+  echo "$output" | grep -q "Database:"
+  ! echo "$output" | grep -qi "^\s*name:"
+  ! echo "$output" | grep -qi "^\s*user:"
+}
+
+# RDC-REQ-F1461: postgres_publish_portが設定されている場合は公開ポートも表示する
+@test "[RDC-REQ-F1461] info run: postgres_publish_port設定時は公開ポートを表示する" {
+  rdw_full_state_passenger "$WS"
+  echo "postgres_publish_port=55432" >> "$WS/.rdc_state"
+  rdw_info_write_compose_with_image "$WS" "futuremine/redmine:6.1.2"
+  cd "$WS"
+  run rdw info
+  [ "$status" -eq 0 ]
+  echo "$output" | grep -q "published_port:.*55432"
+}
+
+# RDC-REQ-F1461: postgres_publish_port未設定時は公開ポート行を省略する
+@test "[RDC-REQ-F1461] info run: postgres_publish_port未設定時は公開ポート行を省略する" {
+  rdw_full_state_passenger "$WS"
+  rdw_info_write_compose_with_image "$WS" "futuremine/redmine:6.1.2"
+  cd "$WS"
+  run rdw info
+  [ "$status" -eq 0 ]
+  ! echo "$output" | grep -q "published_port:"
+}
+
+# RDC-REQ-F1461: generate未完了（docker-compose.yml不在）の場合はDatabaseセクション自体を省略する
+@test "[RDC-REQ-F1461] info run: generate未完了時はDatabaseセクション自体を省略する" {
+  rdw_init_state "$WS" \
+    "workspace_initialized=true" "mode=passenger" "product=redmine" \
+    "target_image_tag=6.1.2" "init_status=done" \
+    "generate_status=pending" "import_status=pending" \
+    "migrate_status=pending" "check_status=pending"
+  cd "$WS"
+  run rdw info
+  [ "$status" -eq 0 ]
+  ! echo "$output" | grep -q "Database:"
+}
+
+# RDC-REQ-F1461: info --json はDB接続情報をdb_connectionオブジェクトで出力する
+@test "[RDC-REQ-F1461] info --json: db_connectionオブジェクトを出力する" {
+  rdw_full_state_passenger "$WS"
+  echo "postgres_publish_port=55432" >> "$WS/.rdc_state"
+  rdw_info_write_compose_with_image "$WS" "futuremine/redmine:6.1.2"
+  cd "$WS"
+  RDC_MOCK_REDMINE_RUNNING=false run rdw info --json
+  [ "$status" -eq 0 ]
+  echo "$output" | python3 -c "
+import json, sys
+d = json.load(sys.stdin)
+c = d['db_connection']
+assert c['host'] == 'db'
+assert c['port'] == 5432
+assert c['published_port'] == 55432
+assert 'database' not in c
+assert 'username' not in c
+"
+}
+
+# RDC-REQ-F1461: generate未完了時、info --json にdb_connectionキー自体が存在しない
+@test "[RDC-REQ-F1461] info --json: generate未完了時はdb_connectionキーが存在しない" {
+  rdw_init_state "$WS" \
+    "workspace_initialized=true" "mode=passenger" "product=redmine" \
+    "target_image_tag=6.1.2" "init_status=done" \
+    "generate_status=pending" "import_status=pending" \
+    "migrate_status=pending" "check_status=pending"
+  cd "$WS"
+  run rdw info --json
+  [ "$status" -eq 0 ]
+  echo "$output" | python3 -c "import json,sys; d=json.load(sys.stdin); assert 'db_connection' not in d"
+}
+
+# RDC-REQ-F1461: Database セクション表示時も、パスワード等の認証情報は一切含まれない（RDC-REQ-F1407準拠）
+@test "[RDC-REQ-F1461] info run: Database セクション表示時もDB接続パスワード等の機密情報が含まれない" {
+  rdw_full_state_passenger "$WS"
+  echo "db_password=super-secret-password" >> "$WS/.rdc_state"
+  echo "secret_key_base=super-secret-key-base" >> "$WS/.rdc_state"
+  rdw_info_write_compose_with_image "$WS" "futuremine/redmine:6.1.2"
+  cd "$WS"
+  run rdw info
+  [ "$status" -eq 0 ]
+  echo "$output" | grep -q "Database:"
+  ! echo "$output" | grep -qi "super-secret-password"
+  ! echo "$output" | grep -qi "super-secret-key-base"
+}
+
 # ---- InfoService#run: verification 要約 (RDC-REQ-F1403) ----
 
 # RDC-REQ-F0974: check 完了時は verification manifest の要約（検証日時・image digest）を出力する

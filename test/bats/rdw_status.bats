@@ -2,8 +2,8 @@
 # test/bats/rdw_status.bats
 # 結合テスト: status サブコマンド（StatusService#run, StatusService#resolve_next_action）
 # 根拠要件: RDC-REQ-F1001〜F1005, RDC-REQ-F1006, RDC-REQ-F1007, RDC-REQ-F0814, RDC-REQ-F0920〜F0923, RDC-REQ-F0950, RDC-REQ-F0951
-# RDC-REQ-F1412〜F1414（status --json）、RDC-REQ-F0980〜F0981（テスト要件）
-# 設計: develop/docs/1A-DESIGN-F1415-auto-and-json-outputs.md 2節
+# RDC-REQ-F1412・F1463・F1464（status --json）、RDC-REQ-F0980〜F0981（テスト要件）
+# 設計: develop/docs/1A-DESIGN-F1465-auto-and-json-outputs.md 2節
 
 source test/helpers/rdw_helpers.sh
 
@@ -537,7 +537,7 @@ teardown() {
   echo "$output" | grep -q "no themes installed"
 }
 
-# ---- StatusService#run: JSON出力 (RDC-REQ-F1412〜F1414) ----
+# ---- StatusService#run: JSON出力 (RDC-REQ-F1412・F1463・F1464) ----
 
 # RDC-REQ-F0980: status --json の出力が有効なJSON形式である
 @test "[RDC-REQ-F0980] status --json: 出力が有効なJSON形式である" {
@@ -584,16 +584,16 @@ assert d['external']['compose_runtime'] == 'running'
 "
 }
 
-# RDC-REQ-F1413: .rdc_state が存在しない場合、エラー内容を含むJSONを出力したうえで失敗終了する
-@test "[RDC-REQ-F1413] status --json: .rdc_state が存在しない場合はエラーJSONを出力し失敗終了する" {
+# RDC-REQ-F1463: .rdc_state が存在しない場合、エラー内容を含むJSONを出力したうえで失敗終了する
+@test "[RDC-REQ-F1463] status --json: .rdc_state が存在しない場合はエラーJSONを出力し失敗終了する" {
   cd "$WS"
   run rdw status --json
   [ "$status" -ne 0 ]
   echo "$output" | python3 -c "import json,sys; d=json.load(sys.stdin); assert 'error' in d"
 }
 
-# RDC-REQ-F1413: クリーン済みワークスペースでもエラーJSONを出力したうえで失敗終了する
-@test "[RDC-REQ-F1413] status --json: クリーン済みワークスペースはエラーJSONを出力し失敗終了する" {
+# RDC-REQ-F1463: クリーン済みワークスペースでもエラーJSONを出力したうえで失敗終了する
+@test "[RDC-REQ-F1463] status --json: クリーン済みワークスペースはエラーJSONを出力し失敗終了する" {
   rdw_init_state "$WS" "clean_status=done"
   cd "$WS"
   run rdw status --json
@@ -601,8 +601,8 @@ assert d['external']['compose_runtime'] == 'running'
   echo "$output" | python3 -c "import json,sys; d=json.load(sys.stdin); assert 'error' in d"
 }
 
-# RDC-REQ-F1414: status --json の出力にDB接続パスワードやsecret key等の機密情報が含まれない
-@test "[RDC-REQ-F1414] status --json: 出力にDB接続パスワードやsecret key等の機密情報が含まれない" {
+# RDC-REQ-F1464: status --json の出力にDB接続パスワードやsecret key等の機密情報が含まれない
+@test "[RDC-REQ-F1464] status --json: 出力にDB接続パスワードやsecret key等の機密情報が含まれない" {
   rdw_init_state "$WS" \
     "workspace_initialized=true" "mode=passenger" "product=redmine" \
     "target_image_tag=6.1.2" "init_status=done" "generate_status=pending" \

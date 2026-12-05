@@ -4,6 +4,17 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.9.8] - 2026-12-05
+
+### Added
+
+- `info` (human-readable and `--json`) now also reports: the Ruby version detected from the base image (`ruby_version`), the list of installed plugins with tracked origin URL/ref when available (`plugins`), the DB service container's runtime state independent of the redmine container (`runtime.db`), and DB connection info — host and port only; database name, username, and password are deliberately not reported, to avoid handing out authentication hints when the port is published (`db_connection`).
+- `generate`'s new `--db-bind-host HOST` option sets the bind host for the PostgreSQL published port (only meaningful together with `--db-publish-port`). Default: `127.0.0.1` (loopback only).
+
+### Changed
+
+- **Breaking**: `generate`'s `--db-publish-port` now binds to `127.0.0.1` by default instead of all network interfaces (`0.0.0.0`), matching `--bind-host`'s existing loopback-only default for Redmine. If you were relying on the previous all-interfaces behavior (e.g. LAN access to PostgreSQL), pass `--db-bind-host 0.0.0.0` explicitly to restore it.
+
 ## [0.9.7] - 2026-09-02
 
 ### Added

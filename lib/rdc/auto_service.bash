@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # lib/rdc/auto_service.bash
 # init〜check・docker compose build/up -d を新規生成モード限定で一気通貫実行する Service
-# 根拠要件: RDC-REQ-F1415〜F1426, F1415A, F1435（機能要件）、
+# 根拠要件: RDC-REQ-F1465, F1415A, F1416〜F1426, F1435（機能要件）、
 #           RDC-REQ-F1427〜F1430, F1434, F1436（受け入れ基準のうちauto関連分）、
 #           RDC-REQ-F0982〜F0993（テスト要件）
-# 設計: develop/docs/1A-DESIGN-F1415-auto-and-json-outputs.md 4節
+# 設計: develop/docs/1A-DESIGN-F1465-auto-and-json-outputs.md 4節
 
 _RDC_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$_RDC_LIB_DIR/logger.bash"
@@ -128,7 +128,7 @@ auto_service_release_lock() {
 }
 
 # auto_service_run_pipeline()
-# init〜check・docker compose build/up -d を順に実行する (RDC-REQ-F1415, F1421〜F1423)
+# init〜check・docker compose build/up -d を順に実行する (RDC-REQ-F1465, F1421〜F1423)
 # 失敗した最初のステップで停止し、後続ステップは実行しない。
 # args: workspace_path, redmine_tag, redmica_tag, base_image, fresh_db(true/false),
 #       import_from, relative_url_root, bind_port, lang, plugin_spec...
