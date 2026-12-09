@@ -85,10 +85,25 @@ compose_renderer_render_dockerfile() {
     needs_precompile=true
   fi
 
+  # カスタムビルドステップ挿入フック (RDC-REQ-F1472, RDC-REQ-F1473)
+  # 通常buildとdeployment buildは完全に独立したスニペットファイルを参照する（マージしない）
+  local pre_build_file
+  if [[ "$deployment_build" == "true" ]]; then
+    pre_build_file="$workspace_path/pre_build.deployment.dockerfile"
+  else
+    pre_build_file="$workspace_path/pre_build.dockerfile"
+  fi
+  local pre_build_snippet=""
+  if [[ -f "$pre_build_file" ]]; then
+    pre_build_snippet=$(cat "$pre_build_file")
+  fi
+
   if [[ "$deployment_build" == "true" ]]; then
     cat <<EOF
 FROM ${base_image}
-
+${pre_build_snippet:+
+${pre_build_snippet}
+}
 # Install CJK fonts to prevent garbled characters in Japanese PDF output (RDC-REQ-F0303E)
 USER root
 RUN apt-get update && \
@@ -113,7 +128,9 @@ EOF
   else
     cat <<EOF
 FROM ${base_image}
-
+${pre_build_snippet:+
+${pre_build_snippet}
+}
 # Install CJK fonts to prevent garbled characters in Japanese PDF output (RDC-REQ-F0303E)
 USER root
 RUN apt-get update && \

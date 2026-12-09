@@ -362,6 +362,9 @@ generate_service_run() {
   local db_password="${RDC_DB_PASSWORD_VALUE:-}"
 
   compose_renderer_render_dockerfile > "$compose_dir/Dockerfile"
+  if ! generate_service_validate_dockerfile_syntax "$compose_dir"; then
+    return 1
+  fi
   compose_renderer_render_compose    > "$compose_dir/docker-compose.yml"
 
   if [[ "${RDC_DB_PASSWORD_SOURCE:-}" == "existing_env" ]]; then
@@ -407,6 +410,57 @@ generate_service_run() {
   echo "generate completed."
 
   status_service_display_after_subcommand "$workspace"
+  return 0
+}
+
+# _generate_service_buildx_supports_check()
+# 使用中の docker buildx が --check オプションに対応しているか判定する (RDC-REQ-F1474, RDC-REQ-F1476)
+# --check は Buildx 0.15.0 以降で利用可能（公式ドキュメント記載の要件）
+# returns: 0 対応している, 1 対応していない（バージョン取得不能時も1）
+_generate_service_buildx_supports_check() {
+  local version_output
+  version_output=$(docker buildx version 2>/dev/null) || return 1
+  local version
+  version=$(echo "$version_output" | grep -oE 'v[0-9]+\.[0-9]+\.[0-9]+' | head -1 | sed 's/^v//')
+  [[ -z "$version" ]] && return 1
+  local threshold="0.15.0"
+  local lower
+  lower=$(printf '%s\n%s\n' "$threshold" "$version" | sort -V | head -1)
+  [[ "$lower" == "$threshold" ]]
+}
+
+# generate_service_validate_dockerfile_syntax()
+# 生成した Dockerfile 全体の構文を docker buildx build --check で検証する (RDC-REQ-F1474)
+# 使用中の buildx が --check 未対応の場合は検証をスキップし警告を表示する (RDC-REQ-F1476)
+# args: compose_dir
+# returns: 0 構文OK・または検証スキップ, 1 構文エラー（エラー内容は logger_error で出力済み）
+generate_service_validate_dockerfile_syntax() {
+  local compose_dir="${1:?compose_dir required}"
+
+  if [[ "${RDC_ALLOW_MOCK:-}" == "1" ]]; then
+    if [[ "${RDC_MOCK_BUILDX_CHECK_UNSUPPORTED:-}" == "1" ]]; then
+      logger_info "Warning: docker buildx does not support '--check' (Buildx 0.15.0+ required). Skipping Dockerfile syntax validation."
+      return 0
+    fi
+    if [[ "${RDC_MOCK_DOCKERFILE_SYNTAX_INVALID:-}" == "1" ]]; then
+      logger_error "Generated Dockerfile failed syntax check:"
+      echo "${RDC_MOCK_DOCKERFILE_SYNTAX_ERROR:-mock syntax error}" >&2
+      return 1
+    fi
+    return 0
+  fi
+
+  if ! _generate_service_buildx_supports_check; then
+    logger_info "Warning: docker buildx does not support '--check' (Buildx 0.15.0+ required). Skipping Dockerfile syntax validation."
+    return 0
+  fi
+
+  local check_output
+  if ! check_output=$(docker buildx build --check "$compose_dir" 2>&1); then
+    logger_error "Generated Dockerfile failed syntax check:"
+    echo "$check_output" >&2
+    return 1
+  fi
   return 0
 }
 

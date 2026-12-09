@@ -4,6 +4,12 @@
 
 形式は[Keep a Changelog](https://keepachangelog.com/en/1.1.0/)に準拠しています。
 
+## [0.9.8a] - 2026-12-09
+
+### 追加
+
+- `generate`が、ワークスペースルートの`pre_build.dockerfile`（`--deployment`build時は`pre_build.deployment.dockerfile`）の内容を、生成するDockerfileの`FROM`直後に挿入するようになりました。`apt-get`・`bundle install`実行前に必要なビルドステップ向けです（例: TLSインスペクションを行うプロキシ環境でのCA証明書の追加信頼）。どちらのファイルも必須ではなく、存在しない場合は`generate`の出力は変わりません。挿入後、`generate`は`docker buildx build --check`で生成したDockerfileを検証します（Buildx 0.15.0以降が必要。それより古いBuildxでは警告を表示して検証をスキップするだけで、`generate`自体は失敗しません）。詳細は[サブコマンドリファレンス](../docs/REFERENCE-ja.md#generate--docker-設定生成)を参照してください。
+
 ## [0.9.8] - 2026-12-05
 
 ### 追加

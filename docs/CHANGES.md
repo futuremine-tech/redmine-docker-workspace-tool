@@ -4,6 +4,12 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.9.8a] - 2026-12-09
+
+### Added
+
+- `generate` now inserts the contents of a workspace-root `pre_build.dockerfile` (or `pre_build.deployment.dockerfile` for `--deployment` builds) right after `FROM` in the generated Dockerfile, for custom build steps your image needs before `apt-get`/`bundle install` (e.g. trusting an additional CA certificate behind a TLS-inspecting proxy). Neither file is required; absent, `generate`'s output is unchanged. After inserting, `generate` validates the resulting Dockerfile with `docker buildx build --check` (requires Buildx 0.15.0+; older Buildx just skips this check with a warning, `generate` doesn't fail because of it). See [Subcommand Reference](../docs/REFERENCE.md#generate--generate-docker-configuration).
+
 ## [0.9.8] - 2026-12-05
 
 ### Added

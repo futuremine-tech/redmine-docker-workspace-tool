@@ -105,6 +105,35 @@ Re-running `generate` without `--deployment` reverts to the standard `bundle ins
 
 `generate` also always bind mounts `config/additional_environment.rb` into the container, alongside `configuration.yml` and `database.yml` — no option needed. This file is Redmine's official extension point for Rails initializer statements (see the comments in the generated `config/additional_environment.rb.example`, e.g. `config.active_job.queue_adapter = :inline`). If `config/additional_environment.rb` doesn't already exist, `generate` scaffolds it from the image's `additional_environment.rb.example` (all-comment, a safe no-op default); an existing file is never overwritten.
 
+**Custom build steps (`pre_build.dockerfile` / `pre_build.deployment.dockerfile`)**: if a file named `pre_build.dockerfile` exists in the workspace root, `generate` inserts its contents into the generated Dockerfile right after the `FROM` line, before any other build step — for a normal build (no `--deployment`). For a `--deployment` build, `generate` uses `pre_build.deployment.dockerfile` instead; the two files are independent and never merged (content in one is never applied to the other build type). Neither file is required — if absent, nothing is inserted and `generate`'s output is unchanged. `generate` never generates or scaffolds either file's contents; create it yourself under the workspace root. This is intended for build steps your Dockerfile needs before `apt-get`/`bundle install` run — the most common case being trusting an additional CA certificate in environments with a TLS-inspecting proxy, where the container doesn't inherit the host's trust store:
+
+```dockerfile
+# pre_build.dockerfile
+COPY internal-ca.crt /usr/local/share/ca-certificates/internal-ca.crt
+RUN update-ca-certificates
+```
+
+After inserting the snippet, `generate` validates the resulting Dockerfile's syntax with `docker buildx build --check`, before `docker compose build` runs — so a broken snippet is caught at `generate` time with a clear error, not a confusing mid-build failure. This check requires **Docker Buildx 0.15.0 or later** (the `--check` flag doesn't exist in earlier versions). If your installed Buildx is older, `generate` detects this, skips the check with a warning, and continues normally — `generate` itself never fails just because `--check` is unavailable. To check your version and, if needed, upgrade:
+
+```bash
+docker buildx version
+```
+
+- If your OS package manager has a newer `docker-buildx-plugin` (or equivalent) package, upgrading it is the simplest path, e.g. `sudo apt-get install --only-upgrade docker-buildx-plugin` (Debian/Ubuntu) or `sudo dnf upgrade docker-buildx-plugin` (Fedora/RHEL/Rocky).
+- Some distributions' Docker repositories stop shipping newer Buildx packages for older OS releases (observed on Rocky Linux/RHEL 8, where Docker's official `docker-ce-stable` repo caps out at Buildx 0.14.0). In that case, install the Buildx binary directly from the [buildx releases page](https://github.com/docker/buildx/releases) as a CLI plugin — this doesn't depend on your OS package manager:
+
+  ```bash
+  # pick the release/arch you need from the releases page, e.g.:
+  curl -fsSL -o /tmp/docker-buildx \
+    https://github.com/docker/buildx/releases/download/v0.39.1/buildx-v0.39.1.linux-amd64
+  chmod +x /tmp/docker-buildx
+  # system-wide (root):
+  sudo mv /tmp/docker-buildx /usr/libexec/docker/cli-plugins/docker-buildx
+  # or per-user (no root needed):
+  mkdir -p ~/.docker/cli-plugins && mv /tmp/docker-buildx ~/.docker/cli-plugins/docker-buildx
+  docker buildx version
+  ```
+
 Without `--log-stdout` (default), the generated docker-compose.yml sets `RAILS_LOG_TO_STDOUT: ""`, overriding the official image default and enabling file-based logging to `log/production.log` in the workspace. Specifying `--log-stdout` switches to `RAILS_LOG_TO_STDOUT: "true"`.
 
 **Port auto-detection and sibling workspaces**: when `--bind-port` is omitted, `generate` picks the first free port starting at 38080. "Free" is checked two ways: (1) no process is currently listening on it on the host, and (2) no sibling workspace directory (i.e. another directory alongside this one, one level up) has already reserved it — read from that workspace's `.rdc_state` `redmine_bind`, even if that workspace's containers aren't currently running. This avoids two workspaces picking the same port when one of them hasn't been started (or has been stopped) yet, as long as they share a common parent directory; workspaces nested more than one level apart, or scattered across unrelated locations, aren't checked. An explicit `--bind-port` skips auto-detection entirely and this check doesn't apply — an explicitly requested port that's already in use fails outright rather than being silently changed.

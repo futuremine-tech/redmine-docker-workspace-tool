@@ -113,6 +113,35 @@ Dockerfile、docker-compose.yml、.env などを生成します。
 
 `generate` は `config/additional_environment.rb` も、`configuration.yml`・`database.yml` と同様にオプション指定不要で常時bind mountします。このファイルはRedmine公式が用意するRails initializerカスタマイズ用の拡張ポイントです（生成される `config/additional_environment.rb.example` 内のコメント参照。例: `config.active_job.queue_adapter = :inline`）。`config/additional_environment.rb` が未存在の場合、`generate` はイメージ内の `additional_environment.rb.example`（全行コメントのみで安全な既定値）からscaffoldします。既存ファイルは上書きしません。
 
+**ビルド時カスタムステップ（`pre_build.dockerfile` / `pre_build.deployment.dockerfile`）**: ワークスペースルートに `pre_build.dockerfile` が存在する場合、`generate` は生成するDockerfileの `FROM` 行の直後、他のどのビルドステップより前にその内容を挿入します（`--deployment` 未指定の通常buildが対象）。`--deployment` build では代わりに `pre_build.deployment.dockerfile` を使います。両ファイルは互いに独立しており、一方の内容が他方に適用されることはありません。どちらも必須ではなく、存在しない場合は何も挿入されず `generate` の出力は変わりません。`generate` はどちらのファイルの内容も生成・雛形提供しません — ワークスペースルートに自分で作成してください。主な用途は `apt-get`・`bundle install` 実行前に必要なビルドステップで、最も典型的なのはSSL/TLSインスペクションを行うプロキシ環境でのCA証明書の追加信頼です（コンテナはホストの信頼ストアを継承しないため）:
+
+```dockerfile
+# pre_build.dockerfile
+COPY internal-ca.crt /usr/local/share/ca-certificates/internal-ca.crt
+RUN update-ca-certificates
+```
+
+スニペット挿入後、`generate` は`docker compose build`の実行前に`docker buildx build --check`で生成したDockerfileの構文を検証します。これにより、壊れたスニペットは分かりにくいビルド失敗ではなく、generate時点の明確なエラーとして検出されます。この検証には**Docker Buildx 0.15.0以降**が必要です（`--check`フラグはそれより前のバージョンには存在しません）。導入済みのBuildxがそれより古い場合、`generate`はこれを検出し、警告を表示して検証をスキップした上で通常通り続行します — `--check`が使えないことを理由に`generate`自体が失敗することはありません。バージョンの確認と、必要な場合のアップグレード方法:
+
+```bash
+docker buildx version
+```
+
+- OSのパッケージマネージャに新しい`docker-buildx-plugin`（または相当のパッケージ）があれば、それを更新するのが最も簡単です。例: `sudo apt-get install --only-upgrade docker-buildx-plugin`（Debian/Ubuntu）、`sudo dnf upgrade docker-buildx-plugin`（Fedora/RHEL/Rocky）。
+- ディストリビューションによっては、古いOSリリース向けにDockerのリポジトリが新しいBuildxパッケージの提供を止めている場合があります（Rocky Linux/RHEL 8で確認済み。Docker公式の`docker-ce-stable`リポジトリはBuildx 0.14.0が上限）。この場合は、[buildxのリリースページ](https://github.com/docker/buildx/releases)からバイナリを直接CLIプラグインとして導入してください（OSのパッケージマネージャに依存しません）:
+
+  ```bash
+  # リリースページから必要なリリース・アーキテクチャを選ぶ（例）:
+  curl -fsSL -o /tmp/docker-buildx \
+    https://github.com/docker/buildx/releases/download/v0.39.1/buildx-v0.39.1.linux-amd64
+  chmod +x /tmp/docker-buildx
+  # システム全体（root権限が必要）:
+  sudo mv /tmp/docker-buildx /usr/libexec/docker/cli-plugins/docker-buildx
+  # またはユーザー単位（root権限不要）:
+  mkdir -p ~/.docker/cli-plugins && mv /tmp/docker-buildx ~/.docker/cli-plugins/docker-buildx
+  docker buildx version
+  ```
+
 `--log-stdout` なし（デフォルト）では、生成される docker-compose.yml に `RAILS_LOG_TO_STDOUT: ""` が設定され、公式イメージのデフォルト（STDOUT 出力）を上書きしてファイルログを有効にします。Redmine のログはワークスペース配下の `log/production.log` に出力されます。`--log-stdout` を指定すると `RAILS_LOG_TO_STDOUT: "true"` に切り替わります。
 
 **ポート自動検出と兄弟ワークスペース**: `--bind-port` を省略すると、`generate` は38080番から順に空きポートを探します。「空き」の判定は2種類あります: (1) ホスト上で現在誰もLISTENしていないこと、(2) 兄弟ワークスペースディレクトリ（このワークスペースと同じ親ディレクトリの下にある、別のディレクトリ）がそのポートを既に予約していないこと（その兄弟ワークスペースの`.rdc_state`の`redmine_bind`を参照。そのワークスペースのコンテナが現在起動していなくても対象になります）。これにより、片方がまだ起動していない（または一旦停止した）状態でも、共通の親ディレクトリを持つ2つのワークスペースが同じポートを取得してしまうことを避けられます。1階層より深くネストした配置や、無関係な場所に散らばったワークスペースは確認対象外です。`--bind-port` を明示指定すると自動検出自体が発生しないため、このチェックは行われません — 明示指定したポートが既に使用中の場合は、自動変更せずそのまま失敗します。

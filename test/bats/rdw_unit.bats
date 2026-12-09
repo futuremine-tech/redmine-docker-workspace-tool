@@ -989,6 +989,51 @@ PGEOF
   unset RDC_DEPLOYMENT_BUILD
 }
 
+# ---- ComposeRenderer: pre_build hook (RDC-REQ-F1472 / F1473) ----
+
+# RDC-REQ-F1472: pre_build.dockerfile が存在する場合、通常 build の FROM 直後に内容が挿入される
+@test "[RDC-REQ-F1472] ComposeRenderer: pre_build.dockerfile が存在する場合、FROM 直後にその内容が挿入される" {
+  export RDC_WORKSPACE_PATH="$WS"
+  echo "RUN echo pre-build-marker-F1472" > "$WS/pre_build.dockerfile"
+  run compose_renderer_render_dockerfile
+  [ "$status" -eq 0 ]
+  local from_line_num marker_line_num cjk_line_num
+  from_line_num=$(echo "$output" | grep -n '^FROM ' | head -1 | cut -d: -f1)
+  marker_line_num=$(echo "$output" | grep -n "pre-build-marker-F1472" | head -1 | cut -d: -f1)
+  cjk_line_num=$(echo "$output" | grep -n "Install CJK fonts" | head -1 | cut -d: -f1)
+  [ -n "$marker_line_num" ]
+  [ "$marker_line_num" -gt "$from_line_num" ]
+  [ "$marker_line_num" -lt "$cjk_line_num" ]
+}
+
+# RDC-REQ-F1473: pre_build.deployment.dockerfile が存在する場合、deployment build の FROM 直後に内容が挿入される
+@test "[RDC-REQ-F1473] ComposeRenderer: pre_build.deployment.dockerfile が存在する場合、deployment build の FROM 直後にその内容が挿入される" {
+  export RDC_WORKSPACE_PATH="$WS"
+  export RDC_DEPLOYMENT_BUILD="true"
+  echo "RUN echo pre-build-marker-F1473" > "$WS/pre_build.deployment.dockerfile"
+  run compose_renderer_render_dockerfile
+  [ "$status" -eq 0 ]
+  local from_line_num marker_line_num cjk_line_num
+  from_line_num=$(echo "$output" | grep -n '^FROM ' | head -1 | cut -d: -f1)
+  marker_line_num=$(echo "$output" | grep -n "pre-build-marker-F1473" | head -1 | cut -d: -f1)
+  cjk_line_num=$(echo "$output" | grep -n "Install CJK fonts" | head -1 | cut -d: -f1)
+  [ -n "$marker_line_num" ]
+  [ "$marker_line_num" -gt "$from_line_num" ]
+  [ "$marker_line_num" -lt "$cjk_line_num" ]
+  unset RDC_DEPLOYMENT_BUILD
+}
+
+# RDC-REQ-F1472/F1473: スニペットファイルが存在しない場合、FROM 直後に追加の挿入が無い（回帰確認）
+@test "[RDC-REQ-F1472] ComposeRenderer: pre_build.dockerfile が存在しない場合、FROM 直後に追加の挿入が無い（回帰確認）" {
+  export RDC_WORKSPACE_PATH="$WS"
+  run compose_renderer_render_dockerfile
+  [ "$status" -eq 0 ]
+  local from_line_num next_line
+  from_line_num=$(echo "$output" | grep -n '^FROM ' | head -1 | cut -d: -f1)
+  next_line=$(echo "$output" | sed -n "$((from_line_num + 2))p")
+  [[ "$next_line" == "# Install CJK fonts"* ]]
+}
+
 # RDC-REQ-F0303H: テーマパスが /usr/src/redmine/themes のとき compose に build.args と secret_key_base が含まれる
 @test "[RDC-REQ-F0303H] ComposeRenderer: themes=/usr/src/redmine/themes のとき compose に RAILS_RELATIVE_URL_ROOT args と secret_key_base が含まれる" {
   export RDC_WORKSPACE_PATH="$WS"
