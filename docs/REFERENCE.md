@@ -86,6 +86,8 @@ redmine-docker-workspace generate [options]
 
 Generates Dockerfile, docker-compose.yml, .env, and related files.
 
+**Build proxies.** Before running `generate`, export the proxy variables your build needs. For each non-empty `HTTP_PROXY`, `HTTPS_PROXY`, `http_proxy`, and `https_proxy`, `generate` adds a reference such as `${HTTP_PROXY}` to `build.args` in `docker-compose.yml`. Keep the variables exported when running `docker compose build` so Compose can resolve their values.
+
 | Option | Description |
 |--------|-------------|
 | `--bind-host HOST` | Redmine bind host (default: 127.0.0.1) |
@@ -320,3 +322,16 @@ redmine-docker-workspace clean
 Removes generated files and resets the workspace state. Start over from `generate` after cleaning.
 
 If the Docker daemon can't be reached, `clean` can't verify whether Compose is still running. It warns and asks for confirmation before proceeding; `--force` skips the prompt.
+
+---
+
+## Troubleshooting
+
+### Temporary-file permission errors
+
+If the host cannot write to `/tmp`, create a writable directory and export `TMPDIR` in the shell before running `redmine-docker-workspace` commands such as `generate`, `migrate`, and `check`, or before running `docker compose build` directly. This sets the host-side temporary directory, including for build metadata.
+
+```bash
+mkdir -p "$HOME/tmp"
+export TMPDIR="$HOME/tmp"
+```

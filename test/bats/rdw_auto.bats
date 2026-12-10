@@ -67,7 +67,7 @@ rdw_auto_stub_services() {
   }
   docker() {
     if [[ "${1:-}" == "compose" && "${2:-}" == "build" ]]; then
-      echo "docker-compose-build" >> "$RDW_AUTO_CALL_LOG"
+      echo "docker-compose-build TMPDIR=${TMPDIR:-<unset>}" >> "$RDW_AUTO_CALL_LOG"
       [[ "$RDW_AUTO_FAIL_AT" == "docker-compose-build" ]] && return 1
       return 0
     elif [[ "${1:-}" == "compose" && "${2:-}" == "up" ]]; then
@@ -219,6 +219,19 @@ check"
   local actual
   actual=$(cut -d' ' -f1 "$RDW_AUTO_CALL_LOG")
   [ "$actual" = "$expected" ]
+}
+
+# RDC-REQ-F1478: auto が呼ぶ docker compose build のサブシェルへ TMPDIR が伝播する（回帰確認）
+@test "[RDC-REQ-F1478] auto: docker compose buildへTMPDIRが伝播する" {
+  rdw_auto_stub_services
+  cd "$WS"
+  local custom_tmpdir="$WS/.custom_tmp"
+  mkdir -p "$custom_tmpdir"
+  export TMPDIR="$custom_tmpdir"
+  run auto_service_run --target "$WS" --redmine 6.1.2 --fresh-db
+  unset TMPDIR
+  [ "$status" -eq 0 ]
+  grep -qF "docker-compose-build TMPDIR=${custom_tmpdir}" "$RDW_AUTO_CALL_LOG"
 }
 
 # RDC-REQ-F0986: --relative-url-root・--bind-port・--lang の各オプションを対応する内部サブコマンドへ引き継ぐ

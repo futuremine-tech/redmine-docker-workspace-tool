@@ -537,7 +537,7 @@ generate_service_write_db_password_to_env() {
   if grep -q '^DB_PASSWORD=' "$env_file" 2>/dev/null; then
     local tmpfile
     tmpfile=$(mktemp)
-    grep -v '^DB_PASSWORD=' "$env_file" > "$tmpfile"
+    grep -v '^DB_PASSWORD=' "$env_file" > "$tmpfile" || true
     echo "DB_PASSWORD=${db_password}" >> "$tmpfile"
     mv "$tmpfile" "$env_file"
   else

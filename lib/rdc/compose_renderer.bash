@@ -244,13 +244,41 @@ ${env_entries}"
     done
   fi
 
-  # Build optional build args/secrets section for assets:precompile (RDC-REQ-F0303H)
-  local build_precompile_section=""
+  # Build optional build-time args: RAILS_RELATIVE_URL_ROOT for assets:precompile (RDC-REQ-F0303H),
+  # and host proxy env var passthrough (RDC-REQ-F1477). Proxy values are rendered as literal ${VAR}
+  # references (not resolved here) so `docker compose build` resolves them from its own environment
+  # at build time, not from generate's environment.
+  local build_args_entries=""
+  if [[ "$needs_precompile" == "true" ]]; then
+    build_args_entries="${build_args_entries}
+        RAILS_RELATIVE_URL_ROOT: \"${relative_url_root}\""
+  fi
+  if [[ -n "${HTTP_PROXY:-}" ]]; then
+    build_args_entries="${build_args_entries}
+        HTTP_PROXY: \${HTTP_PROXY}"
+  fi
+  if [[ -n "${HTTPS_PROXY:-}" ]]; then
+    build_args_entries="${build_args_entries}
+        HTTPS_PROXY: \${HTTPS_PROXY}"
+  fi
+  if [[ -n "${http_proxy:-}" ]]; then
+    build_args_entries="${build_args_entries}
+        http_proxy: \${http_proxy}"
+  fi
+  if [[ -n "${https_proxy:-}" ]]; then
+    build_args_entries="${build_args_entries}
+        https_proxy: \${https_proxy}"
+  fi
+  local build_args_section=""
+  if [[ -n "$build_args_entries" ]]; then
+    build_args_section="      args:${build_args_entries}"
+  fi
+
+  # Build optional build secret for SECRET_KEY_BASE at assets:precompile time (RDC-REQ-F0303H)
+  local build_secrets_section=""
   local top_level_secrets_section=""
   if [[ "$needs_precompile" == "true" ]]; then
-    build_precompile_section="      args:
-        RAILS_RELATIVE_URL_ROOT: \"${relative_url_root}\"
-      secrets:
+    build_secrets_section="      secrets:
         - secret_key_base"
     top_level_secrets_section="
 secrets:
@@ -264,7 +292,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-${build_precompile_section:+${build_precompile_section}
+${build_args_section:+${build_args_section}
+}${build_secrets_section:+${build_secrets_section}
 }    image: ${project_name}-redmine
     user: "999:${container_gid}"
     env_file: .env

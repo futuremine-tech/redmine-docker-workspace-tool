@@ -73,6 +73,68 @@ teardown() {
   echo "$output" | grep -qi "clean"
 }
 
+# ---- mktemp呼び出しのTMPDIR尊重 (RDC-REQ-F1478) ----
+
+# RDC-REQ-F1478: state_store_save・generate_service_write_db_password_to_envのmktemp呼び出しに
+# /tmp固定の引数（-p、--tmpdir等）が渡っていないことを確認する（将来mktemp呼び出しが
+# `mktemp /tmp/rdc.XXXXXX`のように固定パスへ変更され、TMPDIRを無視するようになる regression を防ぐ）。
+# 他のmktemp呼び出し箇所（migrate_service.bash・prepare_db_service.bashの docker 実行結果ログ用）は
+# 実Docker実行を伴うため本テストの対象外とし、設計時のソース調査（引数無しのbare `mktemp`であること）
+# で確認済み（1H-DESIGN-F1477-proxy-env-and-build-tmpdir.md参照）。
+@test "[RDC-REQ-F1478] mktemp呼び出しに/tmp固定の引数が渡っていない（state_store_save・generate_service_write_db_password_to_env）" {
+  local call_log="$WS/.mktemp_call_log"
+  : > "$call_log"
+  mktemp() {
+    printf '%s\n' "mktemp ${*}" >> "$call_log"
+    command mktemp "$@"
+  }
+
+  # state_store_save の更新パス（既存キーあり）を踏ませる。.rdc_state に他のキーも存在させておく
+  # （grep -v が全行除外して非ゼロ終了する既存の境界条件を本テストでは踏まない）
+  state_store_save "$WS" "other_key" "x"
+  state_store_save "$WS" "foo" "bar"
+  state_store_save "$WS" "foo" "baz"
+  [ "$(cat "$call_log")" = 'mktemp ' ]
+  : > "$call_log"
+
+  # generate_service_write_db_password_to_env の更新パス（既存DB_PASSWORDあり）を踏ませる。
+  # .envに他の行も存在させておく（grep -v が全行除外して非ゼロ終了する既存の境界条件を
+  # 本テストでは踏まない。state_store_saveと同型の境界条件がここにも存在する。別件 #216 の
+  # スコープ外として報告済み）
+  local env_file="$WS/.env"
+  printf 'OTHER_VAR=x\nDB_PASSWORD=old\n' > "$env_file"
+  generate_service_write_db_password_to_env "$env_file" "new"
+
+  [ "$(cat "$call_log")" = 'mktemp ' ]
+}
+
+# ---- grep -v 全行除外時の異常終了バグ修正（STEP3で発見、#216対応に合わせて修正） ----
+
+# [DESIGN] state_store_save: 対象キー1行のみの.rdc_stateを更新しても異常終了しない
+# `run`で呼ぶとbats内部でerrexitが無効化され本来のバグが再現しないため、意図的に`run`を使わず
+# 呼び出す（bin/redmine-docker-workspaceの`set -euo pipefail`下での呼び出しを模す）。
+@test "[DESIGN] state_store_save: 対象キー1行のみの.rdc_stateを更新しても異常終了しない" {
+  local state_file="$WS/.rdc_state"
+  printf 'foo=bar\n' > "$state_file"
+  set -e
+  state_store_save "$WS" "foo" "baz"
+  set +e
+  val=$(rdw_read_state "$WS" "foo")
+  [ "$val" = "baz" ]
+  [ "$(wc -l < "$state_file")" -eq 1 ]
+}
+
+# [DESIGN] generate_service_write_db_password_to_env: DB_PASSWORD1行のみの.envを更新しても異常終了しない
+@test "[DESIGN] generate_service_write_db_password_to_env: DB_PASSWORD1行のみの.envを更新しても異常終了しない" {
+  local env_file="$WS/.env"
+  printf 'DB_PASSWORD=old\n' > "$env_file"
+  set -e
+  generate_service_write_db_password_to_env "$env_file" "new"
+  set +e
+  grep -qF "DB_PASSWORD=new" "$env_file"
+  [ "$(wc -l < "$env_file")" -eq 1 ]
+}
+
 # ---- ComposeRenderer#render_compose ----
 
 # RDC-REQ-F0910: workspace-path ラベルを埋め込む
@@ -147,6 +209,99 @@ teardown() {
   run compose_renderer_render_compose
   [ "$status" -eq 0 ]
   ! echo "$output" | grep -q "5432:"
+}
+
+# ---- ComposeRenderer: プロキシ環境変数継承 (RDC-REQ-F1477) ----
+
+# RDC-REQ-F1477: HTTP_PROXY が単体で設定されている場合、build.args に参照として追加される
+@test "[RDC-REQ-F1477] ComposeRenderer: HTTP_PROXY が設定されている場合はbuild.argsに参照として追加される" {
+  export RDC_WORKSPACE_PATH="$WS"
+  export HTTP_PROXY="http://proxy.example.com:8080"
+  unset HTTPS_PROXY http_proxy https_proxy
+  run compose_renderer_render_compose
+  [ "$status" -eq 0 ]
+  echo "$output" | grep -q '^      args:$'
+  echo "$output" | grep -qF 'HTTP_PROXY: ${HTTP_PROXY}'
+}
+
+# RDC-REQ-F1477: HTTPS_PROXY が単体で設定されている場合、build.args に参照として追加される
+@test "[RDC-REQ-F1477] ComposeRenderer: HTTPS_PROXY が設定されている場合はbuild.argsに参照として追加される" {
+  export RDC_WORKSPACE_PATH="$WS"
+  unset HTTP_PROXY http_proxy https_proxy
+  export HTTPS_PROXY="http://proxy.example.com:8080"
+  run compose_renderer_render_compose
+  [ "$status" -eq 0 ]
+  echo "$output" | grep -qF 'HTTPS_PROXY: ${HTTPS_PROXY}'
+}
+
+# RDC-REQ-F1477: http_proxy（小文字）が単体で設定されている場合、build.args に参照として追加される
+@test "[RDC-REQ-F1477] ComposeRenderer: http_proxy（小文字）が設定されている場合はbuild.argsに参照として追加される" {
+  export RDC_WORKSPACE_PATH="$WS"
+  unset HTTP_PROXY HTTPS_PROXY https_proxy
+  export http_proxy="http://proxy.example.com:8080"
+  run compose_renderer_render_compose
+  [ "$status" -eq 0 ]
+  echo "$output" | grep -qF 'http_proxy: ${http_proxy}'
+}
+
+# RDC-REQ-F1477: https_proxy（小文字）が単体で設定されている場合、build.args に参照として追加される
+@test "[RDC-REQ-F1477] ComposeRenderer: https_proxy（小文字）が設定されている場合はbuild.argsに参照として追加される" {
+  export RDC_WORKSPACE_PATH="$WS"
+  unset HTTP_PROXY HTTPS_PROXY http_proxy
+  export https_proxy="http://proxy.example.com:8080"
+  run compose_renderer_render_compose
+  [ "$status" -eq 0 ]
+  echo "$output" | grep -qF 'https_proxy: ${https_proxy}'
+}
+
+# RDC-REQ-F1477: 4変数すべて設定されている場合、4行すべてがbuild.argsに含まれる
+@test "[RDC-REQ-F1477] ComposeRenderer: 4変数すべて設定されている場合は4行すべてがbuild.argsに含まれる" {
+  export RDC_WORKSPACE_PATH="$WS"
+  export HTTP_PROXY="http://proxy.example.com:8080"
+  export HTTPS_PROXY="http://proxy.example.com:8080"
+  export http_proxy="http://proxy.example.com:8080"
+  export https_proxy="http://proxy.example.com:8080"
+  run compose_renderer_render_compose
+  [ "$status" -eq 0 ]
+  echo "$output" | grep -qF 'HTTP_PROXY: ${HTTP_PROXY}'
+  echo "$output" | grep -qF 'HTTPS_PROXY: ${HTTPS_PROXY}'
+  echo "$output" | grep -qF 'http_proxy: ${http_proxy}'
+  echo "$output" | grep -qF 'https_proxy: ${https_proxy}'
+}
+
+# RDC-REQ-F1477: プロキシ変数が未設定の場合はbuild.argsを追加しない（回帰確認）
+@test "[RDC-REQ-F1477] ComposeRenderer: プロキシ変数が未設定の場合はbuild.argsを追加しない（回帰確認）" {
+  export RDC_WORKSPACE_PATH="$WS"
+  export RDC_THEMES_CONTAINER_PATH="/usr/src/redmine/public/themes"
+  unset HTTP_PROXY HTTPS_PROXY http_proxy https_proxy
+  run compose_renderer_render_compose
+  [ "$status" -eq 0 ]
+  ! echo "$output" | grep -q '^      args:$'
+}
+
+# RDC-REQ-F1477: needs_precompile時にRAILS_RELATIVE_URL_ROOTとプロキシ変数が共存する
+@test "[RDC-REQ-F1477] ComposeRenderer: needs_precompile時にRAILS_RELATIVE_URL_ROOTとプロキシ変数が共存する" {
+  export RDC_WORKSPACE_PATH="$WS"
+  export RDC_THEMES_CONTAINER_PATH="/usr/src/redmine/themes"
+  export RDC_RELATIVE_URL_ROOT="/redmine"
+  export HTTP_PROXY="http://proxy.example.com:8080"
+  run compose_renderer_render_compose
+  [ "$status" -eq 0 ]
+  echo "$output" | grep -qF 'RAILS_RELATIVE_URL_ROOT: "/redmine"'
+  echo "$output" | grep -qF 'HTTP_PROXY: ${HTTP_PROXY}'
+  echo "$output" | grep -q '^      secrets:$'
+  echo "$output" | grep -q 'secret_key_base:'
+}
+
+# RDC-REQ-F1477: build.argsの値はリテラル参照${VAR}であり値を解決しない
+@test "[RDC-REQ-F1477] ComposeRenderer: build.argsの値はリテラル参照\${VAR}であり値を解決しない" {
+  export RDC_WORKSPACE_PATH="$WS"
+  export HTTP_PROXY="http://proxy.example.com:8080"
+  unset HTTPS_PROXY http_proxy https_proxy
+  run compose_renderer_render_compose
+  [ "$status" -eq 0 ]
+  ! echo "$output" | grep -qF "http://proxy.example.com:8080"
+  echo "$output" | grep -qF 'HTTP_PROXY: ${HTTP_PROXY}'
 }
 
 # RDC-REQ-F0910F: 通常 up で bundle install が走らない構成を生成する

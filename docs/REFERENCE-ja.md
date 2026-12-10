@@ -94,6 +94,8 @@ redmine-docker-workspace generate [options]
 
 Dockerfile、docker-compose.yml、.env などを生成します。
 
+**ビルド時のプロキシ。** ビルドに必要なプロキシ変数を `generate` の実行前にエクスポートしてください。`generate` は、空でない `HTTP_PROXY`、`HTTPS_PROXY`、`http_proxy`、`https_proxy` それぞれについて、`${HTTP_PROXY}` のような参照を `docker-compose.yml` の `build.args` に追加します。`docker compose build` の実行時も変数をエクスポートしておくと、Compose が値を解決します。
+
 | オプション | 説明 |
 |-----------|------|
 | `--bind-host HOST` | Redmine バインドホスト（既定: 127.0.0.1） |
@@ -328,3 +330,16 @@ redmine-docker-workspace clean
 生成ファイルを削除し、ワークスペースの状態をリセットします。再構築は `generate` から始めてください。
 
 Dockerデーモンに疎通できない場合、`clean` はComposeが起動中かどうかを確認できません。その旨を警告したうえで続行の確認を求めます（`--force` でプロンプトを省略）。
+
+---
+
+## トラブルシューティング
+
+### 一時ファイルの権限エラー
+
+ホスト側で `/tmp` に書き込めない場合は、書き込み可能なディレクトリを作成し、実行するシェルで `TMPDIR` をエクスポートしてください。`redmine-docker-workspace` の `generate`、`migrate`、`check` などや、`docker compose build` を直接実行する前に設定します。ビルドのメタデータを含むホスト側の一時ファイルの保存先を指定できます。
+
+```bash
+mkdir -p "$HOME/tmp"
+export TMPDIR="$HOME/tmp"
+```

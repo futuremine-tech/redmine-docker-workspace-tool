@@ -33,7 +33,7 @@ state_store_save() {
   if grep -q "^${key}=" "$state_file" 2>/dev/null; then
     local tmpfile
     tmpfile=$(mktemp)
-    grep -v "^${key}=" "$state_file" > "$tmpfile"
+    grep -v "^${key}=" "$state_file" > "$tmpfile" || true
     echo "${key}=${value}" >> "$tmpfile"
     mv "$tmpfile" "$state_file"
   else

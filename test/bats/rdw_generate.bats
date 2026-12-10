@@ -104,6 +104,29 @@ teardown() {
   echo "$output" | grep -qi "example\|Example\|--relative-url-root /redmine"
 }
 
+# ---- プロキシ環境変数継承 (RDC-REQ-F1477) ----
+
+# RDC-REQ-F1477: HTTP_PROXY設定時はdocker-compose.ymlのbuild.argsに反映される
+@test "[RDC-REQ-F1477] generate: HTTP_PROXY設定時はdocker-compose.ymlのbuild.argsに反映される" {
+  cd "$WS"
+  export HTTP_PROXY="http://proxy.example.com:8080"
+  run rdw generate
+  unset HTTP_PROXY
+  [ "$status" -eq 0 ]
+  grep -qF 'HTTP_PROXY: ${HTTP_PROXY}' "$WS/docker-compose.yml"
+}
+
+# RDC-REQ-F1477: プロキシ変数を一切設定しない場合はbuild.argsにプロキシ変数の行が追加されない（回帰確認）
+@test "[RDC-REQ-F1477] generate: プロキシ変数未設定時はbuild.argsにプロキシ変数の行が含まれない" {
+  cd "$WS"
+  unset HTTP_PROXY HTTPS_PROXY http_proxy https_proxy
+  run rdw generate
+  [ "$status" -eq 0 ]
+  # このワークスペース（redmine:6.1.2）はneeds_precompile要件によりargs:自体は既に存在するため
+  # （RDC-REQ-F0303H、本チケットと無関係）、プロキシ変数の行が無いことのみを確認する
+  ! grep -qE '^        (HTTP_PROXY|HTTPS_PROXY|http_proxy|https_proxy):' "$WS/docker-compose.yml"
+}
+
 # ---- db-bind-host ----
 
 # RDC-REQ-F1462: generate --help に --db-bind-host が含まれる
