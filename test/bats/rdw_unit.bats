@@ -14,6 +14,7 @@ setup() {
   source lib/rdc/version_detector.bash
   source lib/rdc/generate_service.bash
   source lib/rdc/status_service.bash
+  source lib/rdc/remove_plugin_service.bash
   WS=$(rdw_make_workspace)
 }
 
@@ -1308,4 +1309,40 @@ PGEOF
   run _generate_service_find_free_port 47900
   [ "$status" -eq 0 ]
   [ "$output" = "47900" ]
+}
+
+# ---- RemovePluginService#run_reverse_migrate ----
+
+# RDC-REQ-F1105 (RDC #210): 逆マイグレーションのrake呼び出しが、正しいタスク名（複数形
+# redmine:plugins:migrate）と、VERSION=・NAME=・RAILS_ENV=を別々のargv要素として渡すこと。
+# 既存のrdw_remove_plugin.batsはRDC_ALLOW_MOCKで本処理自体を無効化しているため検出できない
+# （修正前は、タスク名と各引数が1個の文字列へ結合されて渡され、かつタスク名が存在しない単数形
+# redmine:plugin:migrateになっているため、本テストはこの時点でRED想定）。
+@test "[RDC-REQ-F1105] RemovePluginService: 逆マイグレーションのrake呼び出しに正しいタスク名・argv分割で渡す" {
+  local fake_dir log_file
+  fake_dir=$(mktemp -d)
+  log_file="$fake_dir/docker.log"
+  cat > "$fake_dir/docker" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\n' "$@" >> "$FAKE_DOCKER_LOG"
+exit 0
+EOF
+  chmod +x "$fake_dir/docker"
+  export FAKE_DOCKER_LOG="$log_file"
+  export PATH="$fake_dir:$PATH"
+  unset RDC_ALLOW_MOCK
+  unset RDC_MOCK_REVERSE_MIGRATE_FAIL
+
+  run remove_plugin_service_run_reverse_migrate "$WS" "my_plugin"
+  [ "$status" -eq 0 ]
+
+  local lines=()
+  mapfile -t lines < "$log_file"
+  [ "${#lines[@]}" -eq 11 ]
+  [ "${lines[6]}" = "rake" ]
+  [ "${lines[7]}" = "redmine:plugins:migrate" ]
+  [ "${lines[8]}" = "VERSION=0" ]
+  [ "${lines[9]}" = "NAME=my_plugin" ]
+  [ "${lines[10]}" = "RAILS_ENV=production" ]
 }

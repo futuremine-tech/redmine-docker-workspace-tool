@@ -277,7 +277,7 @@ redmine-docker-workspace add-plugin URL [--ref REF] [--name NAME] [--force]
 redmine-docker-workspace remove-plugin <plugin_name> --force
 ```
 
-Runs the reverse migration (`redmine:plugin:migrate VERSION=0`) and then deletes the plugin directory. `--force` is required.
+Runs the reverse migration (`redmine:plugins:migrate VERSION=0`) and then deletes the plugin directory. `--force` is required.
 
 If the Docker daemon can't be reached, `remove-plugin` can't verify whether Redmine is still running. It warns and asks for confirmation before proceeding; `--force` skips the prompt.
 

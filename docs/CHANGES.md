@@ -4,6 +4,23 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.9.8c] - 2026-12-13
+
+### Fixed
+
+- `remove-plugin`'s reverse-migration step now calls the correct rake task (`redmine:plugins:migrate`, previously mistakenly singular `redmine:plugin:migrate`) and passes `VERSION=0`, `NAME=...`, and `RAILS_ENV=production` as separate arguments rather than one combined string, so the plugin's migrations actually run in reverse instead of silently failing to invoke the task.
+- `add-plugin --force` now actually replaces a plugin directory that RDC adopted without a sidecar file (i.e. one that was placed manually and only recorded via metadata, not cloned by RDC) — deleting it and re-cloning from the given URL/ref, consistent with `--force`'s existing behavior for other plugin states. Previously `--force` had no effect in this case. Without `--force`, adopting such a plugin now also prints a note that `--force` can be used to replace its contents instead.
+
+## [0.9.8b] - 2026-12-11
+
+### Added
+
+- `generate` now passes through the host's proxy environment variables (`HTTP_PROXY`, `HTTPS_PROXY`, `http_proxy`, `https_proxy`) as `${VAR}` references in the generated `docker-compose.yml`'s `build.args`, so `docker compose build` resolves them from its own environment at build time. See [Subcommand Reference](../docs/REFERENCE.md#generate--generate-docker-configuration).
+
+### Fixed
+
+- Commands that update `.env`/`.rdc_state` via a temporary file no longer fail under `set -e` when there is nothing to remove from the existing file. This also confirms that an exported `TMPDIR` is honored for these temporary files, for hosts where the default `/tmp` isn't writable. See [Troubleshooting](../docs/REFERENCE.md#temporary-file-permission-errors).
+
 ## [0.9.8a] - 2026-12-09
 
 ### Added

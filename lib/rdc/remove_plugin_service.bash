@@ -166,5 +166,5 @@ remove_plugin_service_run_reverse_migrate() {
 
   cd "$workspace" && \
     docker compose run --rm redmine \
-      bundle exec rake "redmine:plugin:migrate VERSION=0 NAME='${plugin_name}' RAILS_ENV=production"
+      bundle exec rake redmine:plugins:migrate VERSION=0 "NAME=${plugin_name}" RAILS_ENV=production
 }

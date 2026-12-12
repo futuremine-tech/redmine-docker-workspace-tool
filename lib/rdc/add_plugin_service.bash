@@ -111,13 +111,21 @@ add_plugin_service_run() {
       ;;
 
     untracked)
-      # ケース (d): サイドカーなし → メタデータ登録のみ（ディレクトリ保持、--force 不要）
+      # ケース (d): サイドカーなし。--force なしはメタデータ登録のみ（ディレクトリ保持）、
+      # --force ありは (b)・(c) と同様に既存ディレクトリを削除して再クローンする
+      if [[ "$force" == "true" ]]; then
+        rm -rf "$plugin_dir"
+        _add_plugin_do_clone "$workspace" "$plugin_name" "$plugin_dir" "$git_url" "$ref_option" || return $?
+        _add_plugin_finalize_clone "$workspace" "$plugin_name" "$plugin_dir" "$git_url" "$ref_option"
+        return 0
+      fi
       add_plugin_service_write_plugin_ref "$workspace" "$plugin_name" "$git_url" "$ref_option"
       local timestamp
       timestamp=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
       state_store_save "$workspace" "plugins_last_changed" "$timestamp"
       echo "Plugin '$plugin_name' adopted into management (URL and ref recorded)."
       echo "Note: directory contents were not verified against the specified URL."
+      echo "To replace the directory contents with the specified URL/ref instead, re-run with --force."
       state_store_load "$workspace"
       status_service_display_after_subcommand "$workspace"
       return 0

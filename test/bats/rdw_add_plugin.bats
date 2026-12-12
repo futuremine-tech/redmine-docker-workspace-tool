@@ -237,6 +237,37 @@ teardown() {
   echo "$output" | grep -qi "adopt\|採用\|tracked\|管理下\|registered"
 }
 
+# RDC-REQ-F1203(d) (RDC #211): --force なしの採用時、実際に置き換えたい場合は --force
+# で再実行する必要がある旨の警告が表示される
+@test "[RDC-REQ-F1203] add-plugin: サイドカーなし・--force なしの採用時、--force での再実行を案内する警告を表示する" {
+  mkdir -p "$WS/plugins/manual_plugin2"
+  touch "$WS/plugins/manual_plugin2/init.rb"
+  cd "$WS"
+  run rdw add-plugin https://example.com/manual_plugin2.git --name manual_plugin2
+  [ "$status" -eq 0 ]
+  echo "$output" | grep -qi -- "--force"
+}
+
+# RDC-REQ-F1203(d) (RDC #211): --force あり時は (b)(c) と同様に既存ディレクトリを削除して
+# 再クローンし、追跡情報・.rdc_state（migrate_status/check_status=pending）を更新する
+@test "[RDC-REQ-F1203] add-plugin: サイドカーなし・--force ありは既存ディレクトリを削除して再クローンし .rdc_state を更新する" {
+  mkdir -p "$WS/plugins/manual_plugin3"
+  touch "$WS/plugins/manual_plugin3/stale_marker"
+  cd "$WS"
+  run rdw add-plugin https://example.com/manual_plugin3.git --name manual_plugin3 --force
+  [ "$status" -eq 0 ]
+  # 既存ファイルは再クローンにより残っていないこと（モックのクローンはディレクトリを作るのみ）
+  [ ! -f "$WS/plugins/manual_plugin3/stale_marker" ]
+  # サイドカーファイルが書き込まれていること
+  [ -f "$WS/.rdc_plugins/manual_plugin3" ]
+  grep -q "git_url=https://example.com/manual_plugin3.git" "$WS/.rdc_plugins/manual_plugin3"
+  # migrate_status・check_status が pending へ更新されていること
+  val_migrate=$(rdw_read_state "$WS" "migrate_status")
+  val_check=$(rdw_read_state "$WS" "check_status")
+  [ "$val_migrate" = "pending" ]
+  [ "$val_check" = "pending" ]
+}
+
 # ---- plugins_last_changed の記録 ----
 
 # RDC-REQ-F1209 / RDC-REQ-F0953: 新規クローン成功時に plugins_last_changed が .rdc_state に記録される

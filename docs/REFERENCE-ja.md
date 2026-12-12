@@ -285,7 +285,7 @@ redmine-docker-workspace add-plugin URL [--ref REF] [--name NAME] [--force]
 redmine-docker-workspace remove-plugin <plugin_name> --force
 ```
 
-逆マイグレーション（`redmine:plugin:migrate VERSION=0`）を実行してから、プラグインディレクトリを削除します。`--force` は必須です。
+逆マイグレーション（`redmine:plugins:migrate VERSION=0`）を実行してから、プラグインディレクトリを削除します。`--force` は必須です。
 
 Dockerデーモンに疎通できない場合、`remove-plugin` はRedmineが起動中かどうかを確認できません。その旨を警告したうえで続行の確認を求めます（`--force` でプロンプトを省略）。
 
