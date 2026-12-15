@@ -15,6 +15,7 @@ setup() {
   source lib/rdc/generate_service.bash
   source lib/rdc/status_service.bash
   source lib/rdc/remove_plugin_service.bash
+  source lib/rdc/info_service.bash
   WS=$(rdw_make_workspace)
 }
 
@@ -1105,6 +1106,56 @@ PGEOF
   rm -rf "$fake_bin"
 }
 
+# ---- PrepareDbService: psqlフォールバックのエラー可視化 (#238) ----
+
+# prepare_db_service_announce_psql_fallback: pg_restore失敗時にpsqlへ切り替える旨をstderrへ出力する
+@test "[#238] PrepareDbService: psqlフォールバックへ切り替える旨をstderrへ出力する" {
+  run prepare_db_service_announce_psql_fallback
+  [ "$status" -eq 0 ]
+  echo "$output" | grep -qi "psql"
+}
+
+# prepare_db_service_report_psql_fallback_result: psql成功（エラー無し）時はrestore_ok相当で
+# 成功を返し、WARNINGは出力しない
+@test "[#238] PrepareDbService: psqlが全文成功した場合はWARNINGを出力せず成功を返す" {
+  local stderr_file
+  stderr_file=$(mktemp)
+  : > "$stderr_file"
+  run prepare_db_service_report_psql_fallback_result 0 "$stderr_file"
+  [ "$status" -eq 0 ]
+  ! echo "$output" | grep -q "WARNING"
+  rm -f "$stderr_file"
+}
+
+# prepare_db_service_report_psql_fallback_result: psqlはexit 0だが一部の文がERROR:を出した場合、
+# 成功は維持しつつWARNINGとして件数・内容を出力する
+@test "[#238] PrepareDbService: psqlが一部エラーを含みつつ成功した場合はWARNINGで件数と内容を出力する" {
+  local stderr_file
+  stderr_file=$(mktemp)
+  cat > "$stderr_file" <<'EOF'
+psql:dump.sql:12: ERROR: role "original_owner" does not exist
+psql:dump.sql:45: ERROR: extension "pg_trgm" already exists
+EOF
+  run prepare_db_service_report_psql_fallback_result 0 "$stderr_file"
+  [ "$status" -eq 0 ]
+  echo "$output" | grep -q "WARNING"
+  echo "$output" | grep -q "2"
+  echo "$output" | grep -q "original_owner"
+  rm -f "$stderr_file"
+}
+
+# prepare_db_service_report_psql_fallback_result: psql自体が失敗（exit非0）した場合は失敗を返し、
+# stderr全体を表示する
+@test "[#238] PrepareDbService: psql自体が失敗した場合は失敗を返しstderrを表示する" {
+  local stderr_file
+  stderr_file=$(mktemp)
+  echo "psql: error: connection to server failed" > "$stderr_file"
+  run prepare_db_service_report_psql_fallback_result 1 "$stderr_file"
+  [ "$status" -eq 1 ]
+  echo "$output" | grep -q "connection to server failed"
+  rm -f "$stderr_file"
+}
+
 # ---- ComposeRenderer: assets:precompile (RDC-REQ-F0303G / F0303H) ----
 
 # RDC-REQ-F0303G: テーマパスが /usr/src/redmine/themes のとき Dockerfile に assets:precompile が含まれる
@@ -1345,4 +1396,107 @@ EOF
   [ "${lines[8]}" = "VERSION=0" ]
   [ "${lines[9]}" = "NAME=my_plugin" ]
   [ "${lines[10]}" = "RAILS_ENV=production" ]
+}
+
+# ---- InfoService#get_runtime_state: 実Docker呼び出し経路 (RDC-REQ-F1460, RDC #232) ----
+
+# rdw_info_runtime_stub_fake_docker()
+# info_service_get_runtime_state()の実Docker呼び出し経路（RDC_MOCK_REDMINE_RUNNING等の
+# 早期return分岐を使わない経路）を検証するため、PATH上にfake dockerを配置する。
+# `docker ps`はargv中の`com.docker.compose.service=<name>`から対象サービス名を読み取り、
+# running_servicesに含まれる場合のみコンテナIDを1行返す。`docker inspect`はstarted_atを返す。
+# 既存のサービス単位ショートカットmock（RDC_MOCK_*_RUNNING等）は無効化し、実経路を通す。
+# args: running_services（スペース区切り。例: "db", "redmine"）, started_at（省略可）
+# 呼び出し元のシェル変数 RDW_FAKE_DOCKER_DIR に作成したfake_dirのパスを設定する（teardown時の
+# rm -rf用）。env変更をコマンド置換のサブシェルへ逃がさないため、$(...)経由では呼び出さないこと。
+rdw_info_runtime_stub_fake_docker() {
+  local running_services="${1:?running_services required}"
+  local started_at="${2:-}"
+  RDW_FAKE_DOCKER_DIR=$(mktemp -d)
+  local fake_dir="$RDW_FAKE_DOCKER_DIR"
+  cat > "$fake_dir/docker" <<EOF
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ "\${1:-}" == "ps" ]]; then
+  service=""
+  for arg in "\$@"; do
+    case "\$arg" in
+      label=com.docker.compose.service=*) service="\${arg#label=com.docker.compose.service=}" ;;
+    esac
+  done
+  for running in ${running_services}; do
+    if [[ "\$running" == "\$service" ]]; then
+      echo "fake-container-\$service"
+      exit 0
+    fi
+  done
+  exit 0
+elif [[ "\${1:-}" == "inspect" ]]; then
+  echo "${started_at}"
+  exit 0
+fi
+exit 0
+EOF
+  chmod +x "$fake_dir/docker"
+  export PATH="$fake_dir:$PATH"
+  export RDC_MOCK_DOCKER_DAEMON_REACHABLE=true
+  unset RDC_MOCK_REDMINE_RUNNING RDC_MOCK_DB_RUNNING RDC_MOCK_COMPOSE_RUNNING \
+        RDC_MOCK_CONTAINER_STARTED_AT RDC_MOCK_DB_CONTAINER_STARTED_AT
+}
+
+# RDC-REQ-F1460 (RDC #232): redmineサービスが停止中でも、dbサービスのコンテナが稼働中で
+# あればrunningと判定される（redmine専用ゲートにdbの判定が従属しないこと）。
+# 既存のrdw_info.batsはRDC_MOCK_DB_CONTAINER_STARTED_AT等で本関数のcase文冒頭から早期
+# returnするため、実際のdocker ps呼び出し経路（ゲート含む）を検出できない
+# （修正前は、ゲートがredmineサービス専用で、redmine停止中はdbの実際の状態を見ずにstoppedを
+# 返すため、本テストはこの時点でRED想定）。
+@test "[RDC-REQ-F1460] info_service_get_runtime_state: redmine停止・db稼働という非対称な実Docker状態をredmine専用ゲートに従属せず判定する" {
+  touch "$WS/docker-compose.yml"
+  rdw_info_runtime_stub_fake_docker "db" "2026-08-17T02:05:09Z"
+
+  run info_service_get_runtime_state "$WS" "db"
+  [ "$status" -eq 0 ]
+  local lines=()
+  mapfile -t lines <<< "$output"
+  [ "${lines[0]}" = "running" ]
+  [ "${lines[1]}" = "2026-08-17T02:05:09Z" ]
+  rm -rf "$RDW_FAKE_DOCKER_DIR"
+}
+
+# RDC-REQ-F1460 (RDC #232): redmineサービスが稼働中でゲートを通過しても、db固有のコンテナが
+# 見つからない場合はstoppedと判定される（container_id空時のフォールスルー無し）
+# （修正前は、ゲート通過後にcontainer_idが空でも無条件でrunningを返すため、本テストはこの
+# 時点でRED想定）。
+@test "[RDC-REQ-F1460] info_service_get_runtime_state: ゲートは通過するがdb固有のコンテナが見つからない場合はstoppedと判定する" {
+  touch "$WS/docker-compose.yml"
+  rdw_info_runtime_stub_fake_docker "redmine"
+
+  run info_service_get_runtime_state "$WS" "db"
+  [ "$status" -eq 0 ]
+  local lines=()
+  mapfile -t lines <<< "$output"
+  [ "${lines[0]}" = "stopped" ]
+  rm -rf "$RDW_FAKE_DOCKER_DIR"
+}
+
+# RDC-REQ-F1404 (RDC #232回帰確認): redmine自身の稼働判定も、ゲート廃止後の対象サービス
+# 固有のdocker ps問い合わせのみで引き続き正しく行える
+@test "[RDC-REQ-F1404] info_service_get_runtime_state: ゲート廃止後もredmine自身の稼働判定は実Docker呼び出し経路で正しく行われる" {
+  touch "$WS/docker-compose.yml"
+  rdw_info_runtime_stub_fake_docker "redmine" "2026-08-17T02:05:09Z"
+
+  run info_service_get_runtime_state "$WS" "redmine"
+  [ "$status" -eq 0 ]
+  local lines=()
+  mapfile -t lines <<< "$output"
+  [ "${lines[0]}" = "running" ]
+  [ "${lines[1]}" = "2026-08-17T02:05:09Z" ]
+  rm -rf "$RDW_FAKE_DOCKER_DIR"
+
+  rdw_info_runtime_stub_fake_docker "db"
+  run info_service_get_runtime_state "$WS" "redmine"
+  [ "$status" -eq 0 ]
+  mapfile -t lines <<< "$output"
+  [ "${lines[0]}" = "stopped" ]
+  rm -rf "$RDW_FAKE_DOCKER_DIR"
 }

@@ -15,6 +15,7 @@ setup() {
 }
 
 teardown() {
+  rdw_stop_redirect_http_server
   rm -rf "$WS"
 }
 
@@ -206,6 +207,39 @@ teardown() {
   [ "$status" -eq 0 ]
   echo "$output" | grep -q "\[DEBUG\] HTTP probe URL: http://127.0.0.1:38080/redmine/"
   echo "$output" | grep -q "\[DEBUG\] HTTP probe attempt 1/15"
+}
+
+# ---- 302リダイレクト追跡 (#238: curlに-Lが無く空ボディを判定してしまう不具合) ----
+# 以下2件はRDC_MOCK_HTTP_RESPONSEでcurl呼び出し自体をバイパスせず、実際にローカルHTTPサーバーへ
+# curlでアクセスすることで、curl呼び出しへの-L追加を検証する結合テストである。
+
+# RDC-REQ-F0402: 302リダイレクトを追跡し、最終応答の本文（Powered by Redmine）で成功判定する
+@test "[RDC-REQ-F0402] check: 302リダイレクトを追跡し最終応答のPowered by Redmineで成功判定する" {
+  rdw_start_redirect_http_server "test/fixtures/html/redmine_powered.html"
+  rdw_init_state "$WS" \
+    "workspace_initialized=true" "mode=passenger" "product=redmine" \
+    "target_image_tag=6.1.2" "init_status=done" "dbdump_status=done" \
+    "generate_status=done" "import_status=done" "migrate_status=done" \
+    "check_status=pending" "redmine_bind=127.0.0.1:${RDW_REDIRECT_SERVER_PORT}"
+  cd "$WS"
+  run rdw check
+  [ "$status" -eq 0 ]
+  grep -q "check_status=done" "$WS/.rdc_state"
+}
+
+# RDC-REQ-F0403: fresh-db経路×302リダイレクト（認証必須設定時の/login相当）でも、
+# 追跡後の応答（Sign in文言を含む）で成功判定する
+@test "[RDC-REQ-F0403] check: fresh-db経路で302リダイレクトを追跡しSign in文言で成功判定する" {
+  rdw_start_redirect_http_server "test/fixtures/html/fresh_db_redmine.html"
+  rdw_init_state "$WS" \
+    "workspace_initialized=true" "mode=new" "product=redmine" \
+    "target_image_tag=6.1.2" "init_status=done" "generate_status=done" \
+    "import_status=done" "migrate_status=done" "check_status=pending" \
+    "fresh_db_selected=true" "redmine_bind=127.0.0.1:${RDW_REDIRECT_SERVER_PORT}"
+  cd "$WS"
+  run rdw check
+  [ "$status" -eq 0 ]
+  grep -q "check_status=done" "$WS/.rdc_state"
 }
 
 # ---- 完了後自動 status 表示 ----

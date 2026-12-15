@@ -89,3 +89,41 @@ rdw_partial_state_until_generate() {
     "migrate_status=pending" \
     "check_status=pending"
 }
+
+# rdw_start_redirect_http_server()
+# RDC-REQ-F0402/F0403 302リダイレクト追跡テスト用に、ローカルで最小HTTPサーバーを起動する。
+# GET / で302 (Location: /after-redirect)、GET /after-redirectでbody_fileの内容を200で返す。
+# サーバーはポート0（OS割当）でbindし、bind直後（listen開始後）に実際のポート番号を1行出力してから
+# serve_foreverへ入るため、その1行が読めた時点でサーバーは接続受付可能である。
+#
+# 呼び出し側のシェルで直接実行すること（`port=$(rdw_start_redirect_http_server ...)`のように
+# コマンド置換で呼ぶと、バックグラウンドジョブがサブシェル内で起動されPIDが失われ、
+# teardown側でkillできずプロセスが残留する）。
+#
+# args: body_file_path
+# 副作用: RDW_REDIRECT_SERVER_PID にサーバーのPID、RDW_REDIRECT_SERVER_PORT にポート番号を設定する
+#         （rdw_stop_redirect_http_serverで使用）
+rdw_start_redirect_http_server() {
+  local body_file="${1:?body_file_path required}"
+  local port_file
+  port_file=$(mktemp)
+  python3 "$RDW_FIXTURES/redirect_server.py" "$body_file" </dev/null >"$port_file" 2>/dev/null &
+  RDW_REDIRECT_SERVER_PID=$!
+  local i=0
+  while [[ ! -s "$port_file" ]] && [[ $i -lt 50 ]]; do
+    sleep 0.1
+    i=$((i + 1))
+  done
+  RDW_REDIRECT_SERVER_PORT=$(cat "$port_file")
+  rm -f "$port_file"
+}
+
+# rdw_stop_redirect_http_server()
+# rdw_start_redirect_http_serverで起動したサーバーを停止する
+rdw_stop_redirect_http_server() {
+  if [[ -n "${RDW_REDIRECT_SERVER_PID:-}" ]]; then
+    kill "$RDW_REDIRECT_SERVER_PID" 2>/dev/null || true
+    wait "$RDW_REDIRECT_SERVER_PID" 2>/dev/null || true
+    unset RDW_REDIRECT_SERVER_PID
+  fi
+}

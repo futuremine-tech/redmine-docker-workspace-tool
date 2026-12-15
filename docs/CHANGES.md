@@ -4,6 +4,14 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.9.8d] - 2026-12-15
+
+### Fixed
+
+- `info`'s DB container runtime state (`db_state`/`db_started_at`) no longer depends on the redmine container's own runtime state. Previously, when the redmine container was stopped, `info` reported the DB container as `stopped` even if it was actually running; and when the gate container was running but the DB-specific container wasn't found, `info` incorrectly reported `running`. Both are now determined solely from the DB service's own container.
+- `check` now follows HTTP redirects (e.g. the 302 a Redmine instance with `login_required` enabled sends to `/login`) before validating the response, so such instances no longer fail `check` even though they're actually up.
+- `prepare-db --import-from`'s `psql` fallback (used when `pg_restore` fails on the given dump) no longer silently swallows per-statement errors. When some statements fail while the overall import still completes, a WARNING now reports the error count and content so a partial import isn't mistaken for a clean one.
+
 ## [0.9.8c] - 2026-12-13
 
 ### Fixed

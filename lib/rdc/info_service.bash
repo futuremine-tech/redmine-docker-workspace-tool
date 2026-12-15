@@ -229,13 +229,6 @@ info_service_get_runtime_state() {
     return 0
   fi
 
-  local compose_running_rc=0
-  status_service_check_compose_running "$workspace_path" || compose_running_rc=$?
-  if [[ "$compose_running_rc" -ne 0 ]]; then
-    echo "stopped"
-    return 0
-  fi
-
   local project_name container_id started_at
   project_name="$(basename "$workspace_path")"
   container_id=$(cd "$workspace_path" && docker ps \
@@ -243,10 +236,11 @@ info_service_get_runtime_state() {
     --filter "label=com.docker.compose.service=${service_name}" \
     --filter "status=running" \
     --format '{{.ID}}' 2>/dev/null | head -1)
-  started_at=""
-  if [[ -n "$container_id" ]]; then
-    started_at=$(docker inspect --format '{{.State.StartedAt}}' "$container_id" 2>/dev/null || true)
+  if [[ -z "$container_id" ]]; then
+    echo "stopped"
+    return 0
   fi
+  started_at=$(docker inspect --format '{{.State.StartedAt}}' "$container_id" 2>/dev/null || true)
   echo "running"
   echo "$started_at"
 }

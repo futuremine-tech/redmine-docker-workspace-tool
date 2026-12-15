@@ -67,41 +67,53 @@ teardown() {
 # RDC-REQ-F0314: --relative-url-root 指定時に compose に RAILS_RELATIVE_URL_ROOT が含まれる
 @test "[RDC-REQ-F0314] generate: --relative-url-root /redmine を指定すると compose に RAILS_RELATIVE_URL_ROOT が含まれる" {
   cd "$WS"
+  export RDC_ALLOW_MOCK=1
+  export RDC_MOCK_SKIP_IMAGE_EXTRACT=1
   run rdw generate --relative-url-root /redmine
   [ "$status" -eq 0 ]
   grep -q "RAILS_RELATIVE_URL_ROOT" "$WS/docker-compose.yml"
   grep -q '"/redmine"' "$WS/docker-compose.yml"
   grep -q "rdc-config.ru:/usr/src/redmine/config.ru:ro" "$WS/docker-compose.yml"
   [ -f "$WS/rdc-config.ru" ]
+  unset RDC_MOCK_SKIP_IMAGE_EXTRACT
 }
 
 # RDC-REQ-F0314: --relative-url-root 省略時は compose に RAILS_RELATIVE_URL_ROOT が含まれない
 @test "[RDC-REQ-F0314] generate: --relative-url-root 省略時は compose に RAILS_RELATIVE_URL_ROOT が含まれない" {
   cd "$WS"
+  export RDC_ALLOW_MOCK=1
+  export RDC_MOCK_SKIP_IMAGE_EXTRACT=1
   run rdw generate
   [ "$status" -eq 0 ]
   grep -qv "RAILS_RELATIVE_URL_ROOT" "$WS/docker-compose.yml"
   grep -qv "rdc-config.ru:/usr/src/redmine/config.ru:ro" "$WS/docker-compose.yml"
   [ ! -f "$WS/rdc-config.ru" ]
+  unset RDC_MOCK_SKIP_IMAGE_EXTRACT
 }
 
 # RDC-REQ-F0314: --relative-url-root 指定時に .rdc_state に relative_url_root が保存される
 @test "[RDC-REQ-F0314] generate: --relative-url-root /redmine を指定すると .rdc_state に保存される" {
   cd "$WS"
+  export RDC_ALLOW_MOCK=1
+  export RDC_MOCK_SKIP_IMAGE_EXTRACT=1
   run rdw generate --relative-url-root /redmine
   [ "$status" -eq 0 ]
   val=$(rdw_read_state "$WS" "relative_url_root")
   [ "$val" = "/redmine" ]
+  unset RDC_MOCK_SKIP_IMAGE_EXTRACT
 }
 
 # RDC-REQ-F0315: / なしの値は失敗し、エラーに指定値・期待形式・例が含まれる
 @test "[RDC-REQ-F0315] generate: --relative-url-root redmine（/ なし）は失敗してエラーメッセージを含む" {
   cd "$WS"
+  export RDC_ALLOW_MOCK=1
+  export RDC_MOCK_SKIP_IMAGE_EXTRACT=1
   run rdw generate --relative-url-root redmine
   [ "$status" -ne 0 ]
   echo "$output" | grep -q "redmine"
   echo "$output" | grep -qi "/"
   echo "$output" | grep -qi "example\|Example\|--relative-url-root /redmine"
+  unset RDC_MOCK_SKIP_IMAGE_EXTRACT
 }
 
 # ---- プロキシ環境変数継承 (RDC-REQ-F1477) ----
@@ -109,9 +121,11 @@ teardown() {
 # RDC-REQ-F1477: HTTP_PROXY設定時はdocker-compose.ymlのbuild.argsに反映される
 @test "[RDC-REQ-F1477] generate: HTTP_PROXY設定時はdocker-compose.ymlのbuild.argsに反映される" {
   cd "$WS"
+  export RDC_ALLOW_MOCK=1
+  export RDC_MOCK_SKIP_IMAGE_EXTRACT=1
   export HTTP_PROXY="http://proxy.example.com:8080"
   run rdw generate
-  unset HTTP_PROXY
+  unset HTTP_PROXY RDC_MOCK_SKIP_IMAGE_EXTRACT
   [ "$status" -eq 0 ]
   grep -qF 'HTTP_PROXY: ${HTTP_PROXY}' "$WS/docker-compose.yml"
 }
@@ -119,12 +133,15 @@ teardown() {
 # RDC-REQ-F1477: プロキシ変数を一切設定しない場合はbuild.argsにプロキシ変数の行が追加されない（回帰確認）
 @test "[RDC-REQ-F1477] generate: プロキシ変数未設定時はbuild.argsにプロキシ変数の行が含まれない" {
   cd "$WS"
+  export RDC_ALLOW_MOCK=1
+  export RDC_MOCK_SKIP_IMAGE_EXTRACT=1
   unset HTTP_PROXY HTTPS_PROXY http_proxy https_proxy
   run rdw generate
   [ "$status" -eq 0 ]
   # このワークスペース（redmine:6.1.2）はneeds_precompile要件によりargs:自体は既に存在するため
   # （RDC-REQ-F0303H、本チケットと無関係）、プロキシ変数の行が無いことのみを確認する
   ! grep -qE '^        (HTTP_PROXY|HTTPS_PROXY|http_proxy|https_proxy):' "$WS/docker-compose.yml"
+  unset RDC_MOCK_SKIP_IMAGE_EXTRACT
 }
 
 # ---- db-bind-host ----
@@ -139,35 +156,47 @@ teardown() {
 # RDC-REQ-F1462: --db-bind-host を指定すると docker-compose.yml の DB 公開ポートがそのホストにバインドされる
 @test "[RDC-REQ-F1462] generate: --db-bind-host 0.0.0.0 --db-publish-port 15432 を指定すると docker-compose.yml に反映される" {
   cd "$WS"
+  export RDC_ALLOW_MOCK=1
+  export RDC_MOCK_SKIP_IMAGE_EXTRACT=1
   run rdw generate --db-publish-port 15432 --db-bind-host 0.0.0.0
   [ "$status" -eq 0 ]
   grep -q '"0.0.0.0:15432:5432"' "$WS/docker-compose.yml"
+  unset RDC_MOCK_SKIP_IMAGE_EXTRACT
 }
 
 # RDC-REQ-F1462: --db-bind-host 省略・--db-publish-port 指定時は既定でループバック(127.0.0.1)にバインドされる
 @test "[RDC-REQ-F1462] generate: --db-bind-host 省略・--db-publish-port 指定時は既定で127.0.0.1にバインドされる" {
   cd "$WS"
+  export RDC_ALLOW_MOCK=1
+  export RDC_MOCK_SKIP_IMAGE_EXTRACT=1
   run rdw generate --db-publish-port 15432
   [ "$status" -eq 0 ]
   grep -q '"127.0.0.1:15432:5432"' "$WS/docker-compose.yml"
+  unset RDC_MOCK_SKIP_IMAGE_EXTRACT
 }
 
 # RDC-REQ-F1462: --db-bind-host を指定すると .rdc_state に postgres_bind_host が保存される
 @test "[RDC-REQ-F1462] generate: --db-bind-host 0.0.0.0 を指定すると .rdc_state に postgres_bind_host=0.0.0.0 が保存される" {
   cd "$WS"
+  export RDC_ALLOW_MOCK=1
+  export RDC_MOCK_SKIP_IMAGE_EXTRACT=1
   run rdw generate --db-publish-port 15432 --db-bind-host 0.0.0.0
   [ "$status" -eq 0 ]
   val=$(rdw_read_state "$WS" "postgres_bind_host")
   [ "$val" = "0.0.0.0" ]
+  unset RDC_MOCK_SKIP_IMAGE_EXTRACT
 }
 
 # RDC-REQ-F1462: --db-bind-host 未指定時も .rdc_state に既定値127.0.0.1がpostgres_bind_hostとして保存される
 @test "[RDC-REQ-F1462] generate: --db-bind-host 未指定時も .rdc_state に postgres_bind_host=127.0.0.1 が保存される" {
   cd "$WS"
+  export RDC_ALLOW_MOCK=1
+  export RDC_MOCK_SKIP_IMAGE_EXTRACT=1
   run rdw generate
   [ "$status" -eq 0 ]
   val=$(rdw_read_state "$WS" "postgres_bind_host")
   [ "$val" = "127.0.0.1" ]
+  unset RDC_MOCK_SKIP_IMAGE_EXTRACT
 }
 
 # ---- compose 稼働中ガード ----
@@ -192,10 +221,13 @@ teardown() {
     "target_image_tag=6.1.2" "init_status=done" "dbdump_status=done" \
     "generate_status=done" "import_status=done" "migrate_status=done" "check_status=done"
   cd "$WS"
+  export RDC_ALLOW_MOCK=1
+  export RDC_MOCK_SKIP_IMAGE_EXTRACT=1
   # check 完了済み状態から再 generate
   run rdw generate < /dev/null
   [ "$status" -ne 0 ]
   echo "$output" | grep -qi "confirm\|overwrite\|sure\|force"
+  unset RDC_MOCK_SKIP_IMAGE_EXTRACT
 }
 
 # RDC-REQ-F0003B: --force で確認プロンプトを省略できる
@@ -214,6 +246,8 @@ teardown() {
 # RDC-REQ-F0003C: 非対話環境では --force なしを拒否する
 @test "[RDC-REQ-F0003C] generate: TTY でない環境では --force なしの逆行操作は失敗する" {
   cd "$WS"
+  export RDC_ALLOW_MOCK=1
+  export RDC_MOCK_SKIP_IMAGE_EXTRACT=1
   rdw_init_state "$WS" \
     "workspace_initialized=true" "mode=passenger" "product=redmine" \
     "target_image_tag=6.1.2" "init_status=done" "dbdump_status=done" \
@@ -221,30 +255,40 @@ teardown() {
   run rdw generate < /dev/null
   [ "$status" -ne 0 ]
   echo "$output" | grep -qi "force\|--force"
+  unset RDC_MOCK_SKIP_IMAGE_EXTRACT
 }
 
 # RDC-REQ-F0315: 末尾 / の値は失敗する
 @test "[RDC-REQ-F0315] generate: --relative-url-root /redmine/（末尾 /）は失敗する" {
   cd "$WS"
+  export RDC_ALLOW_MOCK=1
+  export RDC_MOCK_SKIP_IMAGE_EXTRACT=1
   run rdw generate --relative-url-root /redmine/
   [ "$status" -ne 0 ]
   echo "$output" | grep -q "/redmine/"
+  unset RDC_MOCK_SKIP_IMAGE_EXTRACT
 }
 
 # RDC-REQ-F0315: / 単体は失敗する
 @test "[RDC-REQ-F0315] generate: --relative-url-root /（単体 /）は失敗する" {
   cd "$WS"
+  export RDC_ALLOW_MOCK=1
+  export RDC_MOCK_SKIP_IMAGE_EXTRACT=1
   run rdw generate --relative-url-root /
   [ "$status" -ne 0 ]
+  unset RDC_MOCK_SKIP_IMAGE_EXTRACT
 }
 
 # RDC-REQ-F0315: ネストしたパスは正常終了する
 @test "[RDC-REQ-F0315] generate: --relative-url-root /redmine/sub（ネスト）は正常終了する" {
   cd "$WS"
+  export RDC_ALLOW_MOCK=1
+  export RDC_MOCK_SKIP_IMAGE_EXTRACT=1
   run rdw generate --relative-url-root /redmine/sub
   [ "$status" -eq 0 ]
   val=$(rdw_read_state "$WS" "relative_url_root")
   [ "$val" = "/redmine/sub" ]
+  unset RDC_MOCK_SKIP_IMAGE_EXTRACT
 }
 
 # ---- extra-config-mount ----
@@ -259,63 +303,84 @@ teardown() {
 # RDC-REQ-F1301: --extra-config-mount 指定時に compose に bind mount 行が含まれる
 @test "[RDC-REQ-F1301] generate: --extra-config-mount queue.yml を指定すると compose に bind mount 行が含まれる" {
   cd "$WS"
+  export RDC_ALLOW_MOCK=1
+  export RDC_MOCK_SKIP_IMAGE_EXTRACT=1
   mkdir -p "$WS/config"
   touch "$WS/config/queue.yml"
   run rdw generate --extra-config-mount queue.yml
   [ "$status" -eq 0 ]
   grep -q "config/queue.yml:/usr/src/redmine/config/queue.yml" "$WS/docker-compose.yml"
+  unset RDC_MOCK_SKIP_IMAGE_EXTRACT
 }
 
 # RDC-REQ-F1301: --extra-config-mount を複数回指定すると両方が compose に含まれる
 @test "[RDC-REQ-F1301] generate: --extra-config-mount を複数回指定すると両方が compose に含まれる" {
   cd "$WS"
+  export RDC_ALLOW_MOCK=1
+  export RDC_MOCK_SKIP_IMAGE_EXTRACT=1
   mkdir -p "$WS/config"
   touch "$WS/config/queue.yml" "$WS/config/recurring.yml"
   run rdw generate --extra-config-mount queue.yml --extra-config-mount recurring.yml
   [ "$status" -eq 0 ]
   grep -q "config/queue.yml:/usr/src/redmine/config/queue.yml" "$WS/docker-compose.yml"
   grep -q "config/recurring.yml:/usr/src/redmine/config/recurring.yml" "$WS/docker-compose.yml"
+  unset RDC_MOCK_SKIP_IMAGE_EXTRACT
 }
 
 # RDC-REQ-F1301: 省略時は追加 bind mount 行が含まれない（既存挙動を破壊しない）
 @test "[RDC-REQ-F1301] generate: --extra-config-mount 省略時は追加 bind mount 行が含まれない" {
   cd "$WS"
+  export RDC_ALLOW_MOCK=1
+  export RDC_MOCK_SKIP_IMAGE_EXTRACT=1
   run rdw generate
   [ "$status" -eq 0 ]
   grep -qv "queue.yml" "$WS/docker-compose.yml"
+  unset RDC_MOCK_SKIP_IMAGE_EXTRACT
 }
 
 # RDC-REQ-F1301: --extra-config-mount 指定時に .rdc_state に保存される
 @test "[RDC-REQ-F1301] generate: --extra-config-mount queue.yml を指定すると .rdc_state に保存される" {
   cd "$WS"
+  export RDC_ALLOW_MOCK=1
+  export RDC_MOCK_SKIP_IMAGE_EXTRACT=1
   mkdir -p "$WS/config"
   touch "$WS/config/queue.yml"
   run rdw generate --extra-config-mount queue.yml
   [ "$status" -eq 0 ]
   val=$(rdw_read_state "$WS" "extra_config_mounts")
   [ "$val" = "queue.yml" ]
+  unset RDC_MOCK_SKIP_IMAGE_EXTRACT
 }
 
 # RDC-REQ-F1302: 指定ファイルがワークスペースに存在しない場合は失敗する
 @test "[RDC-REQ-F1302] generate: --extra-config-mount で存在しないファイルを指定すると失敗する" {
   cd "$WS"
+  export RDC_ALLOW_MOCK=1
+  export RDC_MOCK_SKIP_IMAGE_EXTRACT=1
   run rdw generate --extra-config-mount queue.yml
   [ "$status" -ne 0 ]
   echo "$output" | grep -q "queue.yml"
+  unset RDC_MOCK_SKIP_IMAGE_EXTRACT
 }
 
 # RDC-REQ-F1303: パストラバーサルを含む値は失敗する
 @test "[RDC-REQ-F1303] generate: --extra-config-mount ../secrets.yml（パストラバーサル）は失敗する" {
   cd "$WS"
+  export RDC_ALLOW_MOCK=1
+  export RDC_MOCK_SKIP_IMAGE_EXTRACT=1
   run rdw generate --extra-config-mount ../secrets.yml
   [ "$status" -ne 0 ]
+  unset RDC_MOCK_SKIP_IMAGE_EXTRACT
 }
 
 # RDC-REQ-F1303: 先頭 / の値は失敗する
 @test "[RDC-REQ-F1303] generate: --extra-config-mount /etc/passwd（先頭 /）は失敗する" {
   cd "$WS"
+  export RDC_ALLOW_MOCK=1
+  export RDC_MOCK_SKIP_IMAGE_EXTRACT=1
   run rdw generate --extra-config-mount /etc/passwd
   [ "$status" -ne 0 ]
+  unset RDC_MOCK_SKIP_IMAGE_EXTRACT
 }
 
 # ---- additional_environment.rb (F1307/F1308) ----
@@ -762,27 +827,36 @@ EOF
 # generate に --redmine を渡した場合はエラーになり init への誘導メッセージが出る
 @test "[RDC-REQ-F0311] generate: --redmine TAG は init オプションのためエラーになる" {
   cd "$WS"
+  export RDC_ALLOW_MOCK=1
+  export RDC_MOCK_SKIP_IMAGE_EXTRACT=1
   run rdw generate --redmine 4.1.1
   [ "$status" -ne 0 ]
   echo "$output" | grep -q -- "--redmine"
   echo "$output" | grep -qi "init"
+  unset RDC_MOCK_SKIP_IMAGE_EXTRACT
 }
 
 # generate に --redmica を渡した場合はエラーになり init への誘導メッセージが出る
 @test "[RDC-REQ-F0311] generate: --redmica TAG は init オプションのためエラーになる" {
   cd "$WS"
+  export RDC_ALLOW_MOCK=1
+  export RDC_MOCK_SKIP_IMAGE_EXTRACT=1
   run rdw generate --redmica 3.1.7
   [ "$status" -ne 0 ]
   echo "$output" | grep -q -- "--redmica"
   echo "$output" | grep -qi "init"
+  unset RDC_MOCK_SKIP_IMAGE_EXTRACT
 }
 
 # = 形式でも同様にエラーになる
 @test "[RDC-REQ-F0311] generate: --redmine=TAG 形式でもエラーになる" {
   cd "$WS"
+  export RDC_ALLOW_MOCK=1
+  export RDC_MOCK_SKIP_IMAGE_EXTRACT=1
   run rdw generate --redmine=4.1.1
   [ "$status" -ne 0 ]
   echo "$output" | grep -q -- "--redmine"
+  unset RDC_MOCK_SKIP_IMAGE_EXTRACT
 }
 
 # ---- 完了後自動 status 表示 ----
@@ -1345,8 +1419,36 @@ ENVEOF
 @test "[RDC-REQ-F1424] generate: auto実行中（生存中のPIDのロックあり）の場合は失敗する" {
   echo "$$" > "$WS/.rdc_auto.lock"
   cd "$WS"
+  export RDC_ALLOW_MOCK=1
+  export RDC_MOCK_SKIP_IMAGE_EXTRACT=1
   run rdw generate
   [ "$status" -ne 0 ]
   echo "$output" | grep -qi "auto.*running\|auto.*実行"
   [ ! -f "$WS/docker-compose.yml" ]
+  unset RDC_MOCK_SKIP_IMAGE_EXTRACT
+}
+
+# ---- 実Docker結合テスト (RDC-DESIGN, チケット#240) ----
+
+# RDC-DESIGN: 本ファイルの大半のテストはRDC_ALLOW_MOCK=1で実Docker呼び出しを省略するが、
+# 本テストのみ意図的にモックを使わず、実際のDockerイメージと結合してconfiguration抽出・
+# themesパス検出・Dockerfile構文検証まで一通り動作することを確認する唯一のテストとする。
+# オプション処理・レンダリング結果の正しさは他の多数のテストがモックで検証済みのため、
+# 本テストの役割は「実Docker呼び出し経路そのものが壊れていないか」の検出に限定する
+# （develop/docs/1J-DESIGN-RDC-bats-suite-mock-policy.md 参照）。
+@test "[RDC-DESIGN] generate: 実際のDockerイメージと結合してconfiguration抽出・themesパス検出・Dockerfile構文検証まで一通り成功する" {
+  cd "$WS"
+  # scripts/run-bats.sh がCI実行用にRDC_ALLOW_MOCK=1を全テスト共通でexportするため、
+  # 本テストでは実行環境に依存せず「モック無し」を保証するために明示的にunsetする。
+  unset RDC_ALLOW_MOCK
+  run rdw generate
+  [ "$status" -eq 0 ]
+  [ -f "$WS/config/configuration.yml" ]
+  [ -f "$WS/config/database.yml" ]
+  [ -f "$WS/Dockerfile" ]
+  [ -f "$WS/docker-compose.yml" ]
+  val=$(rdw_read_state "$WS" "redmine_version")
+  [ "$val" != "unknown" ]
+  val=$(rdw_read_state "$WS" "base_image_digest")
+  [ "$val" != "unknown" ]
 }

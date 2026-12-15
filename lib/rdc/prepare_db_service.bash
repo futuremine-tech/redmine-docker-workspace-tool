@@ -338,13 +338,17 @@ prepare_db_service_restore_dump() {
 
     # Plain SQL format fallback (--import-from でテキスト形式ダンプを渡した場合)
     if [[ "$restore_ok" != "true" ]]; then
+      prepare_db_service_announce_psql_fallback
       local psql_rc=0
+      local psql_stderr
+      psql_stderr=$(mktemp)
       (cd "$compose_dir" && cat "$dump_path" | \
           docker compose exec -T db psql -U redmine -d redmine) \
-          >/dev/null 2>&1 || psql_rc=$?
-      if [[ "$psql_rc" -eq 0 ]]; then
+          >/dev/null 2>"$psql_stderr" || psql_rc=$?
+      if prepare_db_service_report_psql_fallback_result "$psql_rc" "$psql_stderr"; then
         restore_ok=true
       fi
+      rm -f "$psql_stderr"
     fi
 
     if [[ "$restore_ok" != "true" ]]; then
@@ -354,6 +358,37 @@ prepare_db_service_restore_dump() {
   else
     logger_error "docker-compose.yml not found. Run 'generate' first."
     return 1
+  fi
+  return 0
+}
+
+# prepare_db_service_announce_psql_fallback()
+# pg_restore失敗時、psqlフォールバックへ切り替える旨を利用者へ明示する
+# stderr: 切り替え通知メッセージ
+prepare_db_service_announce_psql_fallback() {
+  echo "pg_restore failed. Retrying with psql (plain SQL format fallback)..." >&2
+}
+
+# prepare_db_service_report_psql_fallback_result()
+# psqlフォールバックの実行結果（exit code・stderrファイル）を解釈し、
+# 利用者向けメッセージをstderrへ出力したうえで成否を返す
+# args: psql_rc, psql_stderr_file
+# stderr: 失敗時はstderr全体、成功時でもERROR:を含む場合はWARNINGと件数・内容
+# returns: 0 (成功扱い) / 1 (失敗扱い)
+prepare_db_service_report_psql_fallback_result() {
+  local psql_rc="${1:?psql_rc required}"
+  local psql_stderr_file="${2:?psql_stderr_file required}"
+
+  if [[ "$psql_rc" -ne 0 ]]; then
+    cat "$psql_stderr_file" >&2
+    return 1
+  fi
+
+  local psql_error_count
+  psql_error_count=$(grep -c "ERROR:" "$psql_stderr_file" || true)
+  if [[ "$psql_error_count" -gt 0 ]]; then
+    echo "WARNING: psql completed, but ${psql_error_count} statement(s) reported errors during import. Some data may not have been restored. Details:" >&2
+    cat "$psql_stderr_file" >&2
   fi
   return 0
 }

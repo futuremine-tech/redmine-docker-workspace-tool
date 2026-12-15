@@ -150,7 +150,7 @@ check_service_probe_http() {
         fi
         echo -n "."
       fi
-      response=$(curl -sf --max-time 10 "$url" 2>/dev/null) && break || true
+      response=$(curl -sfL --max-time 10 "$url" 2>/dev/null) && break || true
       attempts=$((attempts + 1))
       if [[ $attempts -lt $max_attempts ]]; then
         sleep "$retry_interval_sec"
@@ -207,7 +207,7 @@ check_service_probe_reverse_proxy() {
     local attempts=0
     while [[ $attempts -lt 3 ]]; do
       logger_debug "Reverse proxy probe attempt $((attempts + 1))/3"
-      response=$(curl -sf --max-time 10 "$url" 2>/dev/null) && break || true
+      response=$(curl -sfL --max-time 10 "$url" 2>/dev/null) && break || true
       attempts=$((attempts + 1))
       sleep 2
     done
