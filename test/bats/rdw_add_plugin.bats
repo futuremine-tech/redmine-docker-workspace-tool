@@ -278,3 +278,117 @@ teardown() {
   val=$(rdw_read_state "$WS" "plugins_last_changed")
   [ -n "$val" ]
 }
+
+# ---- 版情報の記録 (RDC-REQ-F1479) ----
+# ローカルのgitリポジトリを file:// URL でクローンして実際の git で検証する
+# （file:// でないと --depth が無視される）。git・RDC_ALLOW_MOCK のモックは使わない。
+
+_f1479_make_repo() {
+  F1479_REPO="$BATS_TEST_TMPDIR/src_repo"
+  git init -q -b main "$F1479_REPO"
+  git -C "$F1479_REPO" -c user.email=t@example.com -c user.name=t \
+    commit -q --allow-empty -m "first"
+}
+
+_f1479_commit() {
+  git -C "$F1479_REPO" -c user.email=t@example.com -c user.name=t \
+    commit -q --allow-empty -m "$1"
+}
+
+_f1479_sidecar_version() {
+  grep "^version=" "$WS/.rdc_plugins/$1" | cut -d= -f2-
+}
+
+# RDC-REQ-F1479: --ref にタグを指定した場合、そのタグ名が version= へ記録される
+@test "[RDC-REQ-F1479] add-plugin: タグを --ref 指定すると version= へタグ名を記録する" {
+  unset RDC_ALLOW_MOCK
+  _f1479_make_repo
+  git -C "$F1479_REPO" tag v1.2.0
+  cd "$WS"
+  run rdw add-plugin "file://$F1479_REPO" --name tagged_plugin --ref v1.2.0
+  [ "$status" -eq 0 ]
+  [ "$(_f1479_sidecar_version tagged_plugin)" = "v1.2.0" ]
+  # 既存キーの書式は変わらない
+  grep -qx "git_url=file://$F1479_REPO" "$WS/.rdc_plugins/tagged_plugin"
+  grep -qx "ref=v1.2.0" "$WS/.rdc_plugins/tagged_plugin"
+}
+
+# RDC-REQ-F1479: ref 省略時、デフォルトブランチのHEADにタグが付いていればタグ名を記録する
+@test "[RDC-REQ-F1479] add-plugin: ref 省略でHEADにタグが一致する場合は version= へタグ名を記録する" {
+  unset RDC_ALLOW_MOCK
+  _f1479_make_repo
+  git -C "$F1479_REPO" tag v3.0.0
+  cd "$WS"
+  run rdw add-plugin "file://$F1479_REPO" --name head_tagged_plugin
+  [ "$status" -eq 0 ]
+  [ "$(_f1479_sidecar_version head_tagged_plugin)" = "v3.0.0" ]
+}
+
+# RDC-REQ-F1479: HEADに一致するタグが無い場合は短縮コミットハッシュを記録する
+@test "[RDC-REQ-F1479] add-plugin: 一致するタグが無い場合は version= へ短縮コミットハッシュを記録する" {
+  unset RDC_ALLOW_MOCK
+  _f1479_make_repo
+  git -C "$F1479_REPO" tag v0.1.0
+  _f1479_commit "second"   # タグより新しいコミット（HEADにタグは無い）
+  expected=$(git -C "$F1479_REPO" rev-parse --short HEAD)
+  cd "$WS"
+  run rdw add-plugin "file://$F1479_REPO" --name untagged_plugin
+  [ "$status" -eq 0 ]
+  [ "$(_f1479_sidecar_version untagged_plugin)" = "$expected" ]
+}
+
+# RDC-REQ-F1479: 1つのコミットに複数のタグが付く場合は、そのうち1つが記録される
+@test "[RDC-REQ-F1479] add-plugin: 同一コミットに複数のタグが付く場合はいずれか1つを記録する" {
+  unset RDC_ALLOW_MOCK
+  _f1479_make_repo
+  git -C "$F1479_REPO" tag v1.0.0
+  git -C "$F1479_REPO" tag v1.0.0-stable
+  cd "$WS"
+  run rdw add-plugin "file://$F1479_REPO" --name multi_tag_plugin
+  [ "$status" -eq 0 ]
+  v=$(_f1479_sidecar_version multi_tag_plugin)
+  [ "$v" = "v1.0.0" ] || [ "$v" = "v1.0.0-stable" ]
+}
+
+# RDC-REQ-F1479: --force による再クローンで version= が新しい版へ更新される
+@test "[RDC-REQ-F1479] add-plugin: --force で再クローンすると version= が更新される" {
+  unset RDC_ALLOW_MOCK
+  _f1479_make_repo
+  git -C "$F1479_REPO" tag v1.0.0
+  cd "$WS"
+  run rdw add-plugin "file://$F1479_REPO" --name upgrade_plugin --ref v1.0.0
+  [ "$status" -eq 0 ]
+  [ "$(_f1479_sidecar_version upgrade_plugin)" = "v1.0.0" ]
+  _f1479_commit "second"
+  git -C "$F1479_REPO" tag v2.0.0
+  run rdw add-plugin "file://$F1479_REPO" --name upgrade_plugin --ref v2.0.0 --force
+  [ "$status" -eq 0 ]
+  [ "$(_f1479_sidecar_version upgrade_plugin)" = "v2.0.0" ]
+  [ "$(grep -c '^version=' "$WS/.rdc_plugins/upgrade_plugin")" -eq 1 ]
+}
+
+# RDC-REQ-F1479: 版情報を取得できない場合（.git が無い）でも add-plugin は成功し version= は書かれない
+@test "[RDC-REQ-F1479] add-plugin: 版情報を取得できなくても成功し version= を書かない" {
+  # setup で RDC_ALLOW_MOCK=1（clone は mkdir のみで .git が無い）
+  cd "$WS"
+  run rdw add-plugin https://example.com/no_git_plugin.git --name no_git_plugin
+  [ "$status" -eq 0 ]
+  [ -f "$WS/.rdc_plugins/no_git_plugin" ]
+  ! grep -q "^version=" "$WS/.rdc_plugins/no_git_plugin"
+  grep -qx "git_url=https://example.com/no_git_plugin.git" "$WS/.rdc_plugins/no_git_plugin"
+}
+
+# RDC-REQ-F1479: 採用ケース（既存ディレクトリ、--force なし）では version= を記録しない
+@test "[RDC-REQ-F1479] add-plugin: 管理下採用（untracked・--force なし）では version= を記録しない" {
+  unset RDC_ALLOW_MOCK
+  _f1479_make_repo
+  git -C "$F1479_REPO" tag v1.0.0
+  mkdir -p "$WS/plugins/adopted_plugin"
+  touch "$WS/plugins/adopted_plugin/init.rb"
+  cd "$WS"
+  run rdw add-plugin "file://$F1479_REPO" --name adopted_plugin --ref v1.0.0
+  [ "$status" -eq 0 ]
+  [ -f "$WS/.rdc_plugins/adopted_plugin" ]
+  ! grep -q "^version=" "$WS/.rdc_plugins/adopted_plugin"
+  grep -qx "ref=v1.0.0" "$WS/.rdc_plugins/adopted_plugin"
+}

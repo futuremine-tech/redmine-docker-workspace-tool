@@ -276,10 +276,10 @@ info_service_render_human() {
   # RDC-REQ-F1459: status の既存表示と完全に同一の書式にする
   local plugin_count=0
   echo "Plugins:"
-  while IFS=$'\t' read -r plugin_name git_url ref; do
+  while IFS=$'\x1f' read -r plugin_name git_url ref version; do
     [[ -z "$plugin_name" ]] && continue
     plugin_count=$((plugin_count + 1))
-    status_service_render_plugin_line "$plugin_name" "$git_url" "$ref"
+    status_service_render_plugin_line "$plugin_name" "$git_url" "$ref" "$version"
   done <<< "$INFO_PLUGINS"
   if [[ "$plugin_count" -eq 0 ]]; then
     echo "  (no plugins installed)"
@@ -319,13 +319,13 @@ info_service_render_human() {
 # 集約済み INFO_* 変数を JSON 形式で標準出力へ出力する (jq 不使用、文字列連結)
 info_service_render_json() {
   local image_json="null"
-  [[ -n "$INFO_IMAGE" ]] && image_json="\"${INFO_IMAGE}\""
+  [[ -n "$INFO_IMAGE" ]] && image_json="\"$(status_service_json_escape "$INFO_IMAGE")\""
 
   local verification_json
   if [[ "$INFO_STEP_CHECK" == "done" ]]; then
-    verification_json="    \"status\": \"${INFO_VERIFICATION_STATUS}\",
-    \"verified_at\": \"${INFO_VERIFICATION_TIMESTAMP}\",
-    \"base_image_digest\": \"${INFO_VERIFICATION_BASE_IMAGE_DIGEST}\""
+    verification_json="    \"status\": \"$(status_service_json_escape "$INFO_VERIFICATION_STATUS")\",
+    \"verified_at\": \"$(status_service_json_escape "$INFO_VERIFICATION_TIMESTAMP")\",
+    \"base_image_digest\": \"$(status_service_json_escape "$INFO_VERIFICATION_BASE_IMAGE_DIGEST")\""
   else
     verification_json="    \"status\": \"not_completed\""
   fi
@@ -333,28 +333,31 @@ info_service_render_json() {
   local runtime_json
   if [[ "$INFO_RUNTIME_STATE" == "running" ]]; then
     runtime_json="    \"state\": \"running\",
-    \"started_at\": \"${INFO_RUNTIME_STARTED_AT}\""
+    \"started_at\": \"$(status_service_json_escape "$INFO_RUNTIME_STARTED_AT")\""
   else
-    runtime_json="    \"state\": \"${INFO_RUNTIME_STATE}\""
+    runtime_json="    \"state\": \"$(status_service_json_escape "$INFO_RUNTIME_STATE")\""
   fi
 
   local db_runtime_json
   if [[ "$INFO_DB_RUNTIME_STATE" == "running" ]]; then
     db_runtime_json="      \"state\": \"running\",
-      \"started_at\": \"${INFO_DB_RUNTIME_STARTED_AT}\""
+      \"started_at\": \"$(status_service_json_escape "$INFO_DB_RUNTIME_STARTED_AT")\""
   else
-    db_runtime_json="      \"state\": \"${INFO_DB_RUNTIME_STATE}\""
+    db_runtime_json="      \"state\": \"$(status_service_json_escape "$INFO_DB_RUNTIME_STATE")\""
   fi
 
   # RDC-REQ-F1459: プラグイン一覧をJSON配列として組み立てる（追跡情報なしはsource/refともにnull）
   local plugins_json=""
-  local plugin_name git_url ref plugin_entry
-  while IFS=$'\t' read -r plugin_name git_url ref; do
+  local plugin_name git_url ref version plugin_entry
+  while IFS=$'\x1f' read -r plugin_name git_url ref version; do
     [[ -z "$plugin_name" ]] && continue
-    local source_json="null" ref_json="null"
-    [[ -n "$git_url" ]] && source_json="\"${git_url}\""
-    [[ -n "$ref" ]] && ref_json="\"${ref}\""
-    plugin_entry="    {\"name\": \"${plugin_name}\", \"source\": ${source_json}, \"ref\": ${ref_json}}"
+    local source_json="null" ref_json="null" version_json="null"
+    [[ -n "$git_url" ]] && source_json="\"$(status_service_json_escape "$git_url")\""
+    [[ -n "$ref" ]] && ref_json="\"$(status_service_json_escape "$ref")\""
+    # RDC-REQ-F1481, RDC-REQ-F1401: 値は " や \ を含み得る（gitのタグ名・ユーザー入力のref等）ため
+    # status_service_json_escape でエスケープして埋め込む
+    [[ -n "$version" ]] && version_json="\"$(status_service_json_escape "$version")\""
+    plugin_entry="    {\"name\": \"$(status_service_json_escape "$plugin_name")\", \"source\": ${source_json}, \"ref\": ${ref_json}, \"version\": ${version_json}}"
     if [[ -z "$plugins_json" ]]; then
       plugins_json="$plugin_entry"
     else
@@ -383,28 +386,28 @@ ${plugins_json}
     # 手がかりとなるため含めない（00C21-REQUIREMENTS-CHANGE-db-connection-info-minimize.md）。
     db_connection_json=",
   \"db_connection\": {
-    \"host\": \"${INFO_DB_HOST}\",
+    \"host\": \"$(status_service_json_escape "$INFO_DB_HOST")\",
     \"port\": ${INFO_DB_PORT}${published_port_line}
   }"
   fi
 
   cat <<EOF
 {
-  "workspace_path": "${INFO_WORKSPACE_PATH}",
-  "mode": "${INFO_MODE}",
-  "product": "${INFO_PRODUCT}",
-  "base_image_tag": "${INFO_BASE_IMAGE_TAG}",
-  "redmine_version": "${INFO_REDMINE_VERSION}",
-  "ruby_version": "${INFO_RUBY_VERSION}",
+  "workspace_path": "$(status_service_json_escape "$INFO_WORKSPACE_PATH")",
+  "mode": "$(status_service_json_escape "$INFO_MODE")",
+  "product": "$(status_service_json_escape "$INFO_PRODUCT")",
+  "base_image_tag": "$(status_service_json_escape "$INFO_BASE_IMAGE_TAG")",
+  "redmine_version": "$(status_service_json_escape "$INFO_REDMINE_VERSION")",
+  "ruby_version": "$(status_service_json_escape "$INFO_RUBY_VERSION")",
   "image": ${image_json},
-  "redmine_bind": "${INFO_BIND}",
-  "relative_url_root": "${INFO_RELATIVE_URL_ROOT}",
+  "redmine_bind": "$(status_service_json_escape "$INFO_BIND")",
+  "relative_url_root": "$(status_service_json_escape "$INFO_RELATIVE_URL_ROOT")",
   "steps": {
-    "init": "${INFO_STEP_INIT}",
-    "generate": "${INFO_STEP_GENERATE}",
-    "prepare-db": "${INFO_STEP_PREPARE_DB}",
-    "migrate": "${INFO_STEP_MIGRATE}",
-    "check": "${INFO_STEP_CHECK}"
+    "init": "$(status_service_json_escape "$INFO_STEP_INIT")",
+    "generate": "$(status_service_json_escape "$INFO_STEP_GENERATE")",
+    "prepare-db": "$(status_service_json_escape "$INFO_STEP_PREPARE_DB")",
+    "migrate": "$(status_service_json_escape "$INFO_STEP_MIGRATE")",
+    "check": "$(status_service_json_escape "$INFO_STEP_CHECK")"
   },
   "plugins": ${plugins_array},
   "verification": {

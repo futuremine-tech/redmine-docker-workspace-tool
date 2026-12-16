@@ -188,7 +188,7 @@ redmine-docker-workspace remove-plugin <plugin_name> --force
 ```
 /srv/redmine-workspace/
 ├── .rdc_state                    # ツールの状態ファイル（内部管理用）
-├── .rdc_plugins/                 # プラグインのメタデータ（git URL・ref）
+├── .rdc_plugins/                 # プラグインのメタデータ（git URL・ref・版情報）
 │   └── my_plugin
 ├── redmine-docker-workspace.log  # 操作ログ
 ├── activate-workspace-tool.sh    # PATH 設定スクリプト

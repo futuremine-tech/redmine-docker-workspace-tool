@@ -4,6 +4,16 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.9.8e] - 2026-12-17
+
+### Added
+
+- `add-plugin` now records the version of the cloned plugin (the tag matching the commit, or the short commit hash if there is none), and `status`/`info` show it as `[version: ...]`. Each entry in `plugins` in `info --json` also has a `version` field (`null` if not recorded). To record the version for an already added plugin, run `add-plugin --force` again.
+
+### Fixed
+
+- `info --json` now escapes string values. Previously, a value containing `"` or `\` could produce invalid JSON.
+
 ## [0.9.8d] - 2026-12-15
 
 ### Fixed

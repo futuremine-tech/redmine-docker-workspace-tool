@@ -223,7 +223,7 @@ redmine-docker-workspace status [--json]
 [check]      done
 
 Plugins:
-  redmine_agile              https://github.com/example/redmine_agile.git (ref: v1.6.0)
+  redmine_agile              https://github.com/example/redmine_agile.git (ref: v1.6.0) [version: v1.6.0]
   my_custom_plugin           https://github.com/example/my_custom_plugin.git
   legacy_plugin              [manual]
 
@@ -256,7 +256,7 @@ redmine-docker-workspace info [--json]
 さらに以下の4項目も出力します（いずれも取得不能時は他の出力項目を妨げず、不明として明示します）。
 
 - **Rubyバージョン**（`ruby`行）: `generate`時にベースイメージのENV `RUBY_VERSION`から検出した値。取得できない場合は`unknown`
-- **プラグイン一覧**（`Plugins:`セクション）: `plugins/`配下の導入済みプラグイン名と、`.rdc_plugins`に追跡情報（取得元URL・ref）がある場合はそれも表示（`status`の表示と同一書式）。追跡情報が無い手動配置のプラグインは`[manual]`と表示
+- **プラグイン一覧**（`Plugins:`セクション）: `plugins/`配下の導入済みプラグイン名と、`.rdc_plugins`に追跡情報（取得元URL・ref）がある場合はそれも表示（`status`の表示と同一書式）。プラグイン追加時に版情報が記録されていれば`[version: ...]`として併記。`--json`では`plugins`の各要素が`name`・`source`・`ref`・`version`（未記録は`null`）を持つ。追跡情報が無い手動配置のプラグインは`[manual]`と表示
 - **DBコンテナ稼働状態**（`Runtime:`セクションの`db_state`/`db_started_at`）: redmineコンテナとは独立に、DBサービスコンテナの稼働状態をベストエフォートで取得
 - **DB接続情報**（`Database:`セクション）: ホスト（`db`）・内部ポート（`5432`）のみ。データベース名・ユーザー名・パスワード等は、ポートを公開した場合に総当たり攻撃の手がかりを与えるため意図的に出力しない。`postgres_publish_port`が設定されている場合は外部公開ポートも表示。`generate`未完了の場合はセクション自体を省略
 
@@ -277,6 +277,7 @@ redmine-docker-workspace add-plugin URL [--ref REF] [--name NAME] [--force]
 | `--name NAME` | インストール先ディレクトリ名（省略時: URL のベース名） |
 | `--force` | 既存ディレクトリを強制再クローン |
 
+クローン時に、取得元URL・refに加えて実際にクローンした版を記録します。クローンしたコミットにちょうど一致するタグがあればタグ名、無ければ短縮コミットハッシュです。`status`・`info`では`[version: ...]`として表示します。判定はローカルのみで行い、追加のネットワークアクセスはしません。この機能の導入前に追加したプラグイン、`--force`なしで既存ディレクトリを管理下に採用したプラグイン、`[manual]`のプラグインには版が記録されません。記録するには`add-plugin --force`を再実行してください。
 ---
 
 ## `remove-plugin` — プラグイン削除

@@ -587,9 +587,11 @@ status_service_check_build_needed_by_themes() {
 
 # status_service_collect_plugins()
 # plugins/配下を走査し、プラグイン名・追跡情報をTSVで返す（表示整形なし）
-# 根拠要件: RDC-REQ-F1459
+# 根拠要件: RDC-REQ-F1459, RDC-REQ-F1480, RDC-REQ-F1481
 # args: workspace_path
-# stdout: 1行1プラグイン、<plugin_name>\t<git_url>\t<ref>（追跡情報なしはgit_url/refともに空文字）
+# stdout: 1行1プラグイン、<plugin_name>\x1f<git_url>\x1f<ref>\x1f<version>
+#         （追跡情報なしはgit_url/ref/versionすべて空文字。区切りは非空白文字のため、
+#         `IFS=$'\x1f' read` で空の項目が畳まれずに読み取れる）
 # returns: 0 always（plugins/が無い場合は何も出力せず0を返す）
 status_service_collect_plugins() {
   local workspace_path="${1:?workspace_path required}"
@@ -597,33 +599,40 @@ status_service_collect_plugins() {
   [[ -d "$plugins_dir" ]] || return 0
 
   while IFS= read -r plugin_dir; do
-    local plugin_name git_url ref sidecar
+    local plugin_name git_url ref version sidecar
     plugin_name="$(basename "$plugin_dir")"
     sidecar="$workspace_path/.rdc_plugins/$plugin_name"
     git_url=""
     ref=""
+    version=""
     if [[ -f "$sidecar" ]]; then
       git_url=$(grep "^git_url=" "$sidecar" 2>/dev/null | cut -d= -f2- || true)
       ref=$(grep "^ref=" "$sidecar" 2>/dev/null | cut -d= -f2- || true)
+      version=$(grep "^version=" "$sidecar" 2>/dev/null | cut -d= -f2- || true)
     fi
-    printf '%s\t%s\t%s\n' "$plugin_name" "$git_url" "$ref"
+    printf '%s\x1f%s\x1f%s\x1f%s\n' "$plugin_name" "$git_url" "$ref" "$version"
   done < <(find "$plugins_dir" -maxdepth 1 -mindepth 1 -type d 2>/dev/null | sort)
 }
 
 # status_service_render_plugin_line()
 # status_service_collect_plugins() の1行（TSV）を表示用の1行に整形する
-# args: plugin_name, git_url, ref
-# stdout: 整形済みの1行（先頭2スペースインデント付き）
+# 根拠要件: RDC-REQ-F1480
+# args: plugin_name, git_url, ref, [version]
+# stdout: 整形済みの1行（先頭2スペースインデント付き）。versionが非空かつ追跡情報ありの場合のみ
+#         行末に " [version: <version>]" を併記する
 status_service_render_plugin_line() {
   local plugin_name="${1:?plugin_name required}"
   local git_url="${2:-}"
   local ref="${3:-}"
+  local version="${4:-}"
 
   if [[ -n "$git_url" ]]; then
+    local version_suffix=""
+    [[ -n "$version" ]] && version_suffix=" [version: $version]"
     if [[ -n "$ref" ]]; then
-      printf "  %-30s %s (ref: %s)\n" "$plugin_name" "$git_url" "$ref"
+      printf "  %-30s %s (ref: %s)%s\n" "$plugin_name" "$git_url" "$ref" "$version_suffix"
     else
-      printf "  %-30s %s\n" "$plugin_name" "$git_url"
+      printf "  %-30s %s%s\n" "$plugin_name" "$git_url" "$version_suffix"
     fi
   else
     printf "  %-30s [manual]\n" "$plugin_name"
@@ -639,9 +648,9 @@ status_service_list_plugins() {
   echo "Plugins:"
 
   local count=0
-  while IFS=$'\t' read -r plugin_name git_url ref; do
+  while IFS=$'\x1f' read -r plugin_name git_url ref version; do
     count=$((count + 1))
-    status_service_render_plugin_line "$plugin_name" "$git_url" "$ref"
+    status_service_render_plugin_line "$plugin_name" "$git_url" "$ref" "$version"
   done < <(status_service_collect_plugins "$workspace_path")
 
   if [[ "$count" -eq 0 ]]; then
@@ -810,8 +819,7 @@ status_service_render_next_action_json() {
 
   local json_lines="" first=true escaped
   while IFS= read -r line; do
-    escaped="${line//\\/\\\\}"
-    escaped="${escaped//\"/\\\"}"
+    escaped=$(status_service_json_escape "$line")
     if [[ "$first" == "true" ]]; then
       json_lines="\"${escaped}\""
       first=false
@@ -863,7 +871,22 @@ status_service_render_json() {
 status_service_render_error_json() {
   local error_code="${1:?error_code required}"
   local message="${2:?message required}"
-  local escaped_message="${message//\\/\\\\}"
-  escaped_message="${escaped_message//\"/\\\"}"
+  local escaped_message
+  escaped_message=$(status_service_json_escape "$message")
   printf '{"error": "%s", "message": "%s"}\n' "$error_code" "$escaped_message"
+}
+
+# status_service_json_escape()
+# JSONの文字列値として埋め込めるよう、特殊文字をエスケープして標準出力へ出力する
+# 根拠要件: RDC-REQ-F1401, RDC-REQ-F0973
+# args: 文字列
+# stdout: エスケープ済みの文字列（前後の引用符は付けない）
+status_service_json_escape() {
+  local s="${1-}"
+  s="${s//\\/\\\\}"      # 先に \ を置換する（後だと追加した \ を二重にエスケープする）
+  s="${s//\"/\\\"}"
+  s="${s//$'\n'/\\n}"
+  s="${s//$'\r'/\\r}"
+  s="${s//$'\t'/\\t}"
+  printf '%s' "$s"
 }

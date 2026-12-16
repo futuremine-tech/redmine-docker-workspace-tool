@@ -690,3 +690,144 @@ assert 'username' not in c
   echo "$output" | grep -q "Usage:"
   echo "$output" | grep -q -- "--json"
 }
+
+# ---- プラグインの版情報 (RDC-REQ-F1480 / RDC-REQ-F1481) ----
+
+# RDC-REQ-F1481: info の人間可読出力でも status と同じ書式で版情報を併記する
+@test "[RDC-REQ-F1481] info run: 版情報があるプラグインは版情報を併記する" {
+  rdw_full_state_passenger "$WS"
+  mkdir -p "$WS/plugins/versioned_plugin" "$WS/.rdc_plugins"
+  printf 'git_url=https://example.com/versioned_plugin.git\nref=main\nversion=v1.2.0\n' \
+    > "$WS/.rdc_plugins/versioned_plugin"
+  cd "$WS"
+  run rdw info
+  [ "$status" -eq 0 ]
+  echo "$output" | grep -q "versioned_plugin .*(ref: main) \[version: v1.2.0\]"
+}
+
+# RDC-REQ-F1481: info --json の plugins[] に version が含まれる（記録なし・manual は null）
+@test "[RDC-REQ-F1481] info --json: プラグインの version を文字列で出力し、無い場合は null にする" {
+  rdw_full_state_passenger "$WS"
+  mkdir -p "$WS/plugins/versioned_plugin" "$WS/plugins/old_plugin" "$WS/plugins/manual_plugin" \
+    "$WS/.rdc_plugins"
+  printf 'git_url=https://example.com/versioned_plugin.git\nref=main\nversion=v1.2.0\n' \
+    > "$WS/.rdc_plugins/versioned_plugin"
+  printf 'git_url=https://example.com/old_plugin.git\nref=v1.0.0\n' \
+    > "$WS/.rdc_plugins/old_plugin"
+  touch "$WS/plugins/manual_plugin/init.rb"
+  cd "$WS"
+  RDC_MOCK_REDMINE_RUNNING=false run rdw info --json
+  [ "$status" -eq 0 ]
+  echo "$output" | python3 -c "
+import json, sys
+d = json.load(sys.stdin)
+p = {x['name']: x for x in d['plugins']}
+assert p['versioned_plugin']['version'] == 'v1.2.0'
+assert p['old_plugin']['version'] is None
+assert p['manual_plugin']['version'] is None
+"
+}
+
+# RDC-REQ-F1481: 既存フィールド（name・source・ref）の意味と形式は変わらない
+@test "[RDC-REQ-F1481] info --json: 版情報の追加後も name・source・ref の値は変わらない" {
+  rdw_full_state_passenger "$WS"
+  mkdir -p "$WS/plugins/versioned_plugin" "$WS/.rdc_plugins"
+  printf 'git_url=https://example.com/versioned_plugin.git\nref=main\nversion=v1.2.0\n' \
+    > "$WS/.rdc_plugins/versioned_plugin"
+  cd "$WS"
+  RDC_MOCK_REDMINE_RUNNING=false run rdw info --json
+  [ "$status" -eq 0 ]
+  echo "$output" | python3 -c "
+import json, sys
+d = json.load(sys.stdin)
+p = d['plugins'][0]
+assert p['name'] == 'versioned_plugin'
+assert p['source'] == 'https://example.com/versioned_plugin.git'
+assert p['ref'] == 'main'
+"
+}
+
+# RDC-REQ-F1481: ref が空で版情報がある場合に、項目がずれない（人間可読・JSON）
+@test "[RDC-REQ-F1481] info: ref が空で版情報がある場合も項目がずれない" {
+  rdw_full_state_passenger "$WS"
+  mkdir -p "$WS/plugins/noref_plugin" "$WS/.rdc_plugins"
+  printf 'git_url=https://example.com/noref_plugin.git\nref=\nversion=1a2b3c4\n' \
+    > "$WS/.rdc_plugins/noref_plugin"
+  cd "$WS"
+  run rdw info
+  [ "$status" -eq 0 ]
+  echo "$output" | grep -q "noref_plugin .*https://example.com/noref_plugin.git \[version: 1a2b3c4\]"
+  RDC_MOCK_REDMINE_RUNNING=false run rdw info --json
+  [ "$status" -eq 0 ]
+  echo "$output" | python3 -c "
+import json, sys
+p = json.load(sys.stdin)['plugins'][0]
+assert p['ref'] is None
+assert p['version'] == '1a2b3c4'
+"
+}
+
+# RDC-REQ-F1481: 版情報に " や \ を含んでも info --json は有効な JSON になる
+@test "[RDC-REQ-F1481] info --json: 版情報に引用符・バックスラッシュを含んでも有効なJSONで出力する" {
+  rdw_full_state_passenger "$WS"
+  mkdir -p "$WS/plugins/quote_plugin" "$WS/.rdc_plugins"
+  printf 'git_url=https://example.com/quote_plugin.git\nref=main\nversion=v1"x\\y\n' \
+    > "$WS/.rdc_plugins/quote_plugin"
+  cd "$WS"
+  RDC_MOCK_REDMINE_RUNNING=false run rdw info --json
+  [ "$status" -eq 0 ]
+  echo "$output" | python3 -c "
+import json, sys
+p = json.load(sys.stdin)['plugins'][0]
+assert p['version'] == 'v1\"x\\\\y', repr(p['version'])
+"
+}
+
+# RDC-REQ-F1480: 版情報が無いサイドカーのみの環境で、info の人間可読出力は変更前と同一
+@test "[RDC-REQ-F1480] info run: 版情報が記録されていないプラグインの表示は現行と同一である（回帰確認）" {
+  rdw_full_state_passenger "$WS"
+  mkdir -p "$WS/plugins/old_plugin" "$WS/.rdc_plugins"
+  printf 'git_url=https://example.com/old_plugin.git\nref=v1.0.0\n' \
+    > "$WS/.rdc_plugins/old_plugin"
+  cd "$WS"
+  run rdw info
+  [ "$status" -eq 0 ]
+  echo "$output" | grep -q "^  old_plugin  *https://example.com/old_plugin.git (ref: v1.0.0)$"
+  ! echo "$output" | grep -q "\[version:"
+}
+
+# ---- JSONエスケープ (RDC-REQ-F1401 / RDC-REQ-F0973) ----
+
+# RDC-REQ-F1401: プラグインの source・ref・name に " や \ を含んでも有効なJSONで、値が元に復元される
+@test "[RDC-REQ-F1401] info --json: プラグインの source・ref・name に引用符・バックスラッシュを含んでも有効なJSONで出力する" {
+  rdw_full_state_passenger "$WS"
+  mkdir -p "$WS/plugins/we\"ird_plugin" "$WS/.rdc_plugins"
+  printf 'git_url=https://example.com/a"b.git\nref=v1"x\\y\n' \
+    > "$WS/.rdc_plugins/we\"ird_plugin"
+  cd "$WS"
+  RDC_MOCK_REDMINE_RUNNING=false run rdw info --json
+  [ "$status" -eq 0 ]
+  echo "$output" | python3 -c "
+import json, sys
+p = json.load(sys.stdin)['plugins'][0]
+assert p['name'] == 'we\"ird_plugin', repr(p['name'])
+assert p['source'] == 'https://example.com/a\"b.git', repr(p['source'])
+assert p['ref'] == 'v1\"x\\\\y', repr(p['ref'])
+"
+}
+
+# RDC-REQ-F1401: .rdc_state の値に " を含んでも info --json が有効なJSONになる
+@test "[RDC-REQ-F1401] info --json: .rdc_state の値に引用符を含んでも有効なJSONで出力する" {
+  rdw_init_state "$WS" \
+    "workspace_initialized=true" "mode=passenger" "product=redmine" \
+    'base_image_tag=6.1"x' "init_status=done" \
+    "generate_status=done" "import_status=done" "migrate_status=done" "check_status=done"
+  cd "$WS"
+  RDC_MOCK_REDMINE_RUNNING=false run rdw info --json
+  [ "$status" -eq 0 ]
+  echo "$output" | python3 -c "
+import json, sys
+d = json.load(sys.stdin)
+assert d['base_image_tag'] == '6.1\"x', repr(d['base_image_tag'])
+"
+}

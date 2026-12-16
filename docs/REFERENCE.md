@@ -215,7 +215,7 @@ Displays the current pipeline progress, installed plugin list, and the next reco
 [check]      done
 
 Plugins:
-  redmine_agile              https://github.com/example/redmine_agile.git (ref: v1.6.0)
+  redmine_agile              https://github.com/example/redmine_agile.git (ref: v1.6.0) [version: v1.6.0]
   my_custom_plugin           https://github.com/example/my_custom_plugin.git
   legacy_plugin              [manual]
 
@@ -248,7 +248,7 @@ Read-only snapshot of workspace information intended for external tooling (e.g. 
 It also reports the following four items (each falls back to an explicit "unknown" value without blocking the other output when it cannot be determined):
 
 - **Ruby version** (`ruby` line): the ENV `RUBY_VERSION` detected from the base image at `generate` time. `unknown` if it could not be detected.
-- **Plugin list** (`Plugins:` section): installed plugin names under `plugins/`, together with tracked origin URL/ref from `.rdc_plugins` when available (same format as `status`). Untracked, manually placed plugins are shown as `[manual]`.
+- **Plugin list** (`Plugins:` section): installed plugin names under `plugins/`, together with tracked origin URL/ref from `.rdc_plugins` when available (same format as `status`). If a version was recorded when the plugin was added, it is appended as `[version: ...]`. With `--json`, each entry in `plugins` carries `name`, `source`, `ref`, and `version` (`null` when not recorded). Untracked, manually placed plugins are shown as `[manual]`.
 - **DB container runtime state** (`db_state`/`db_started_at` in the `Runtime:` section): the DB service container's runtime state, determined independently of the redmine container, best-effort.
 - **DB connection info** (`Database:` section): host (`db`) and internal port (`5432`) only. The database name, username, password, and any other credentials are deliberately not reported, since publishing them would otherwise hand an attacker a head start on brute-forcing the database if the port is published. The published port is also shown if `postgres_publish_port` is set. The whole section is omitted if `generate` hasn't completed yet.
 
@@ -269,6 +269,7 @@ redmine-docker-workspace add-plugin URL [--ref REF] [--name NAME] [--force]
 | `--name NAME` | Installation directory name (default: basename of URL) |
 | `--force` | Force re-clone over an existing directory |
 
+When a plugin is cloned, the version actually cloned is recorded alongside the origin URL/ref: the tag name if a tag points exactly at the cloned commit, otherwise the short commit hash. It is shown by `status` and `info` as `[version: ...]` and is determined locally, without extra network access. Plugins added before this feature, plugins brought under management from an existing directory without `--force`, and `[manual]` plugins have no recorded version; re-run `add-plugin --force` to record one.
 ---
 
 ## `remove-plugin` — Remove Plugin

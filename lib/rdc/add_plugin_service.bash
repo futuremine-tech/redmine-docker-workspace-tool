@@ -150,7 +150,9 @@ _add_plugin_do_clone() {
 # args: workspace, plugin_name, plugin_dir, git_url, ref_option
 _add_plugin_finalize_clone() {
   local workspace="$1" plugin_name="$2" plugin_dir="$3" git_url="$4" ref_option="$5"
-  add_plugin_service_write_plugin_ref "$workspace" "$plugin_name" "$git_url" "$ref_option"
+  local version
+  version=$(add_plugin_service_detect_version "$plugin_dir")
+  add_plugin_service_write_plugin_ref "$workspace" "$plugin_name" "$git_url" "$ref_option" "$version"
   local timestamp
   timestamp=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
   state_store_save_many "$workspace" \
@@ -213,11 +215,32 @@ add_plugin_service_detect_existing_case() {
 
 # add_plugin_service_write_plugin_ref()
 # プラグインメタデータを .rdc_plugins/<plugin_name> へ書き込む
-# args: workspace, plugin_name, git_url, ref
+# args: workspace, plugin_name, git_url, ref, [version]
+# version が非空の場合のみ version=<値> の行を追加する（RDC-REQ-F1479）
 add_plugin_service_write_plugin_ref() {
-  local workspace="${1:?}" plugin_name="${2:?}" git_url="${3:?}" ref="${4:-}"
+  local workspace="${1:?}" plugin_name="${2:?}" git_url="${3:?}" ref="${4:-}" version="${5:-}"
   mkdir -p "$workspace/.rdc_plugins"
   printf 'git_url=%s\nref=%s\n' "$git_url" "$ref" > "$workspace/.rdc_plugins/$plugin_name"
+  if [[ -n "$version" ]]; then
+    printf 'version=%s\n' "$version" >> "$workspace/.rdc_plugins/$plugin_name"
+  fi
+}
+
+# add_plugin_service_detect_version()
+# クローン直後のプラグインディレクトリから版情報をローカルのみで判定する
+# （HEADにちょうど一致するタグ名、無ければ短縮コミットハッシュ。ネットワークアクセスなし）
+# 根拠要件: RDC-REQ-F1479
+# args: plugin_dir（RDC自身が直前に git clone したディレクトリ）
+# stdout: 版情報。取得できない場合は何も出力しない
+# returns: 0 always（取得失敗でも add-plugin を失敗させない）
+add_plugin_service_detect_version() {
+  local plugin_dir="${1:?plugin_dir required}"
+  local version
+  version=$(git -C "$plugin_dir" describe --tags --exact-match HEAD 2>/dev/null) \
+    || version=$(git -C "$plugin_dir" rev-parse --short HEAD 2>/dev/null) \
+    || version=""
+  [[ -n "$version" ]] && printf '%s\n' "$version"
+  return 0
 }
 
 # add_plugin_service_run_git_clone()

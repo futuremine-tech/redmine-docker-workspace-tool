@@ -26,8 +26,18 @@ teardown() {
   rm -rf "$WORK"
 }
 
+# 本番相当の実行（--apply）
 run_sync() {
+  (cd "$FIXTURE_REPO" && bash "$SCRIPT" --apply)
+}
+
+# 引数なし（dry-run）
+run_sync_dry() {
   (cd "$FIXTURE_REPO" && bash "$SCRIPT")
+}
+
+run_sync_with_args() {
+  (cd "$FIXTURE_REPO" && bash "$SCRIPT" "$@")
 }
 
 run_sync_without_rsync() {
@@ -154,9 +164,9 @@ run_sync_without_rsync() {
   grep -q "## Usage" "$TARGET/README.md"
 }
 
-# ---- 境界値: 再実行時の挙動（--deleteなし） ----
+# ---- 境界値: 再実行時の挙動（--deleteあり） ----
 
-@test "再実行しても同期先限定の既存ファイルは削除されない" {
+@test "--apply で同期元に無い同期先のファイルが削除される" {
   run run_sync
   [ "$status" -eq 0 ]
   mkdir -p "$TARGET/custom"
@@ -164,7 +174,23 @@ run_sync_without_rsync() {
 
   run run_sync
   [ "$status" -eq 0 ]
-  [ -f "$TARGET/custom/only-in-release.txt" ]
+  [ ! -e "$TARGET/custom/only-in-release.txt" ]
+}
+
+@test "--apply でも同期先の .git は削除されない（除外指定が削除対象からも外れる）" {
+  mkdir -p "$TARGET/.git"
+  echo "ref: refs/heads/main" > "$TARGET/.git/HEAD"
+  run run_sync
+  [ "$status" -eq 0 ]
+  [ -f "$TARGET/.git/HEAD" ]
+}
+
+@test "--apply でも同期先の .gitignore 対象の生成物は削除されない" {
+  mkdir -p "$TARGET/coverage"
+  echo "x" > "$TARGET/coverage/index.html"
+  run run_sync
+  [ "$status" -eq 0 ]
+  [ -f "$TARGET/coverage/index.html" ]
 }
 
 @test "再実行すると更新されたファイル内容が反映される" {
@@ -198,4 +224,74 @@ run_sync_without_rsync() {
   [ "$status" -eq 0 ]
   [ -f "$TARGET/README.md" ]
   [ ! -e "$WORK/release/redmine-docker-workspace-tool_private" ]
+}
+
+# ---- dry-run（引数なし）と --apply の指定が同じであること ----
+
+@test "引数なし（dry-run）は同期先に何もコピーしない" {
+  run run_sync_dry
+  [ "$status" -eq 0 ]
+  [ ! -e "$TARGET/README.md" ]
+  [ ! -e "$TARGET/LICENSE" ]
+  [ ! -e "$TARGET/bin" ]
+}
+
+@test "引数なし（dry-run）は同期先のファイルを削除せず、deleting行と --apply の案内を表示する" {
+  mkdir -p "$TARGET/custom"
+  echo "release-side only" > "$TARGET/custom/only-in-release.txt"
+  run run_sync_dry
+  [ "$status" -eq 0 ]
+  [ -f "$TARGET/custom/only-in-release.txt" ]
+  [[ "$output" == *"deleting custom/only-in-release.txt"* ]]
+  [[ "$output" == *"--apply"* ]]
+}
+
+@test "引数なし（dry-run）は同期先の README の ## Development セクションも変更しない" {
+  add_development_section "$FIXTURE_REPO"
+  run run_sync
+  [ "$status" -eq 0 ]
+  printf '\n## Development\n\nlocal edit\n' >> "$TARGET/README.md"
+  run run_sync_dry
+  [ "$status" -eq 0 ]
+  grep -q "## Development" "$TARGET/README.md"
+}
+
+@test "dry-run が deleting と表示したファイルだけが --apply で削除される" {
+  run run_sync
+  [ "$status" -eq 0 ]
+  mkdir -p "$TARGET/custom"
+  echo "a" > "$TARGET/custom/a.txt"
+  echo "b" > "$TARGET/stale.txt"
+  mkdir -p "$TARGET/coverage"
+  echo "x" > "$TARGET/coverage/keep.html"
+
+  run run_sync_dry
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"deleting custom/a.txt"* ]]
+  [[ "$output" == *"deleting stale.txt"* ]]
+  [[ "$output" != *"coverage/keep.html"* ]]
+
+  run run_sync
+  [ "$status" -eq 0 ]
+  [ ! -e "$TARGET/custom/a.txt" ]
+  [ ! -e "$TARGET/stale.txt" ]
+  [ -f "$TARGET/coverage/keep.html" ]
+}
+
+# ---- 引数の扱い ----
+
+@test "--help は usage を表示して成功し、同期は行わない" {
+  run run_sync_with_args --help
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"Usage"* ]]
+  [[ "$output" == *"--apply"* ]]
+  [ ! -e "$TARGET/README.md" ]
+}
+
+@test "未知のオプションは usage を表示して失敗し、同期は行わない" {
+  run run_sync_with_args --no-such-option
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"unknown option"* ]]
+  [[ "$output" == *"Usage"* ]]
+  [ ! -e "$TARGET/README.md" ]
 }

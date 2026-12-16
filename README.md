@@ -199,7 +199,7 @@ The tool automatically runs the reverse migration. After removal, run `docker co
 ```
 /srv/redmine-workspace/
 ├── .rdc_state                    # Tool state file (internal)
-├── .rdc_plugins/                 # Plugin metadata (git URL, ref)
+├── .rdc_plugins/                 # Plugin metadata (git URL, ref, version)
 │   └── my_plugin
 ├── redmine-docker-workspace.log  # Operation log
 ├── activate-workspace-tool.sh    # PATH setup script

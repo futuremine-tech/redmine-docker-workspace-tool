@@ -1500,3 +1500,35 @@ EOF
   [ "${lines[0]}" = "stopped" ]
   rm -rf "$RDW_FAKE_DOCKER_DIR"
 }
+
+# ---- status_service_json_escape (RDC-REQ-F1401 / RDC-REQ-F0973) ----
+
+@test "[RDC-REQ-F1401] status_service_json_escape: 通常の文字列は変更しない" {
+  run status_service_json_escape "https://example.com/p.git"
+  [ "$status" -eq 0 ]
+  [ "$output" = "https://example.com/p.git" ]
+}
+
+@test "[RDC-REQ-F1401] status_service_json_escape: 空文字列は空文字列を返す" {
+  run status_service_json_escape ""
+  [ "$status" -eq 0 ]
+  [ "$output" = "" ]
+}
+
+@test "[RDC-REQ-F1401] status_service_json_escape: 二重引用符をエスケープする" {
+  run status_service_json_escape 'a"b'
+  [ "$status" -eq 0 ]
+  [ "$output" = 'a\"b' ]
+}
+
+@test "[RDC-REQ-F1401] status_service_json_escape: バックスラッシュを先に置換し二重にエスケープしない" {
+  run status_service_json_escape 'a\"b'
+  [ "$status" -eq 0 ]
+  [ "$output" = 'a\\\"b' ]
+}
+
+@test "[RDC-REQ-F1401] status_service_json_escape: 改行・復帰・タブをエスケープする" {
+  run status_service_json_escape $'a\nb\rc\td'
+  [ "$status" -eq 0 ]
+  [ "$output" = 'a\nb\rc\td' ]
+}

@@ -704,3 +704,61 @@ assert d['url'] is not None
 assert d['external']['compose_runtime'] == 'stopped'
 "
 }
+
+# ---- プラグイン一覧の版情報併記 (RDC-REQ-F1480) ----
+
+_f1480_state() {
+  rdw_init_state "$WS" \
+    "workspace_initialized=true" "mode=passenger" "product=redmine" \
+    "target_image_tag=6.1.2" "init_status=done" \
+    "generate_status=done" "import_status=done" "migrate_status=done" "check_status=done"
+}
+
+# RDC-REQ-F1480: 版情報がある追跡情報ありのプラグインは、一覧に版情報が併記される
+@test "[RDC-REQ-F1480] status: 版情報があるプラグインは一覧に版情報を併記する" {
+  _f1480_state
+  mkdir -p "$WS/plugins/versioned_plugin" "$WS/.rdc_plugins"
+  printf 'git_url=https://example.com/versioned_plugin.git\nref=main\nversion=v1.2.0\n' \
+    > "$WS/.rdc_plugins/versioned_plugin"
+  cd "$WS"
+  run rdw status
+  [ "$status" -eq 0 ]
+  echo "$output" | grep -q "versioned_plugin .*https://example.com/versioned_plugin.git (ref: main) \[version: v1.2.0\]"
+}
+
+# RDC-REQ-F1480: 版情報が無い（version= 行が無い）プラグインは現行と同一の表示になる
+@test "[RDC-REQ-F1480] status: 版情報が記録されていないプラグインは版情報を表示せず現行と同一の表示にする" {
+  _f1480_state
+  mkdir -p "$WS/plugins/old_plugin" "$WS/.rdc_plugins"
+  printf 'git_url=https://example.com/old_plugin.git\nref=v1.0.0\n' \
+    > "$WS/.rdc_plugins/old_plugin"
+  cd "$WS"
+  run rdw status
+  [ "$status" -eq 0 ]
+  echo "$output" | grep -q "^  old_plugin  *https://example.com/old_plugin.git (ref: v1.0.0)$"
+  ! echo "$output" | grep -q "\[version:"
+}
+
+# RDC-REQ-F1480: ref が空で版情報がある場合に、版情報が ref として表示されない（項目のずれ）
+@test "[RDC-REQ-F1480] status: ref が空で版情報がある場合も版情報が ref の位置へずれない" {
+  _f1480_state
+  mkdir -p "$WS/plugins/noref_plugin" "$WS/.rdc_plugins"
+  printf 'git_url=https://example.com/noref_plugin.git\nref=\nversion=1a2b3c4\n' \
+    > "$WS/.rdc_plugins/noref_plugin"
+  cd "$WS"
+  run rdw status
+  [ "$status" -eq 0 ]
+  echo "$output" | grep -q "^  noref_plugin  *https://example.com/noref_plugin.git \[version: 1a2b3c4\]$"
+  ! echo "$output" | grep -q "(ref:"
+}
+
+# RDC-REQ-F1480: [manual]（追跡情報なし）のプラグインには版情報を併記しない
+@test "[RDC-REQ-F1480] status: [manual] のプラグインには版情報を併記しない" {
+  _f1480_state
+  mkdir -p "$WS/plugins/manual_plugin"
+  touch "$WS/plugins/manual_plugin/init.rb"
+  cd "$WS"
+  run rdw status
+  [ "$status" -eq 0 ]
+  echo "$output" | grep -q "^  manual_plugin  *\[manual\]$"
+}
