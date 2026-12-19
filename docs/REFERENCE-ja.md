@@ -115,12 +115,35 @@ Dockerfile、docker-compose.yml、.env などを生成します。
 
 `generate` は `config/additional_environment.rb` も、`configuration.yml`・`database.yml` と同様にオプション指定不要で常時bind mountします。このファイルはRedmine公式が用意するRails initializerカスタマイズ用の拡張ポイントです（生成される `config/additional_environment.rb.example` 内のコメント参照。例: `config.active_job.queue_adapter = :inline`）。`config/additional_environment.rb` が未存在の場合、`generate` はイメージ内の `additional_environment.rb.example`（全行コメントのみで安全な既定値）からscaffoldします。既存ファイルは上書きしません。
 
-**ビルド時カスタムステップ（`pre_build.dockerfile` / `pre_build.deployment.dockerfile`）**: ワークスペースルートに `pre_build.dockerfile` が存在する場合、`generate` は生成するDockerfileの `FROM` 行の直後、他のどのビルドステップより前にその内容を挿入します（`--deployment` 未指定の通常buildが対象）。`--deployment` build では代わりに `pre_build.deployment.dockerfile` を使います。両ファイルは互いに独立しており、一方の内容が他方に適用されることはありません。どちらも必須ではなく、存在しない場合は何も挿入されず `generate` の出力は変わりません。`generate` はどちらのファイルの内容も生成・雛形提供しません — ワークスペースルートに自分で作成してください。主な用途は `apt-get`・`bundle install` 実行前に必要なビルドステップで、最も典型的なのはSSL/TLSインスペクションを行うプロキシ環境でのCA証明書の追加信頼です（コンテナはホストの信頼ストアを継承しないため）:
+**ビルド時カスタムステップ（`pre_build.d/` / `post_build.d/`）**: `generate` は、ワークスペースルートにある任意の2つのドロップインディレクトリの内容を、生成するDockerfileへ挿入します。どちらも通常buildと `--deployment` build の両方に適用されます。
+
+| ディレクトリ | 挿入位置 | 主な用途 |
+| --- | --- | --- |
+| `pre_build.d/` | `FROM` 行の直後、他のどのビルドステップより前 | 追加のCA証明書の信頼、ネイティブ拡張gemのビルドに必要なパッケージの導入 |
+| `post_build.d/` | `bundle install` の直後、アセットプリコンパイルより前 | インストール済みのgemを前提とする処理（プラグインが要求するRailsのジェネレータ系タスク等） |
+
+ディレクトリ直下の通常ファイルがすべて、ファイル名の昇順（バイト順）に結合されて挿入されます。プラグインや目的ごとにファイルを分け（例: `10-internal-ca`・`20-redmine_dmsf`）、不要になったファイルだけを削除する運用ができます。名前が `.` で始まるファイル、`.bak` で終わるファイル、サブディレクトリ（中身を含む）は無視されます。どちらのディレクトリも必須ではなく、存在しない・空の場合は何も挿入されず `generate` の出力は変わりません。`generate` はディレクトリの作成も内容の生成もしません — ワークスペースルートに自分で作成してください。従来の単一ファイル形式（`pre_build.dockerfile` / `pre_build.deployment.dockerfile`）は読み込まれなくなったため、内容を `pre_build.d/` へ移してください。
+
+同じディレクトリが `--deployment` build にも適用されるため、その中身（社内プロキシ専用のCA証明書等）はdeployment用のイメージにも組み込まれます。意図しない場合は、deployment buildの前に該当ファイルをディレクトリから取り除いてください。
+
+`pre_build.d/` の最も典型的な用途は、SSL/TLSインスペクションを行うプロキシ環境でのCA証明書の追加信頼です（コンテナはホストの信頼ストアを継承しないため）:
 
 ```dockerfile
-# pre_build.dockerfile
+# pre_build.d/10-internal-ca
 COPY internal-ca.crt /usr/local/share/ca-certificates/internal-ca.crt
 RUN update-ca-certificates
+```
+
+挿入したステップが使えるものについての注意:
+
+- `pre_build.d/` のステップは、ベースイメージの既定ユーザーで実行されます。`apt-get` 等で `root` が必要な場合は、`USER root` を自分で書き、その後で元のユーザーへ戻してください。
+- `post_build.d/` のステップは `USER redmine` で実行されます。
+- `plugins/` と `config/database.yml` は、生成されるビルドステップでのみbind mountされ、イメージには含まれません。`post_build.d/` のステップがこれらを必要とする場合は、生成される `bundle install` のステップと同様に、自分で `RUN --mount=type=bind,...` を書いてください。
+
+```dockerfile
+# post_build.d/10-example（プラグインの要求に合わせて調整してください）
+RUN --mount=type=bind,source=config/database.yml,target=/usr/src/redmine/config/database.yml,readonly \
+    bin/rails active_storage:install
 ```
 
 スニペット挿入後、`generate` は`docker compose build`の実行前に`docker buildx build --check`で生成したDockerfileの構文を検証します。これにより、壊れたスニペットは分かりにくいビルド失敗ではなく、generate時点の明確なエラーとして検出されます。この検証には**Docker Buildx 0.15.0以降**が必要です（`--check`フラグはそれより前のバージョンには存在しません）。導入済みのBuildxがそれより古い場合、`generate`はこれを検出し、警告を表示して検証をスキップした上で通常通り続行します — `--check`が使えないことを理由に`generate`自体が失敗することはありません。バージョンの確認と、必要な場合のアップグレード方法:
@@ -275,9 +298,9 @@ redmine-docker-workspace add-plugin URL [--ref REF] [--name NAME] [--force]
 | `URL` | プラグインの git リポジトリ URL（必須） |
 | `--ref REF` | タグまたはブランチ（省略時: デフォルトブランチ） |
 | `--name NAME` | インストール先ディレクトリ名（省略時: URL のベース名） |
-| `--force` | 既存ディレクトリを強制再クローン |
+| `--force` | 既存ディレクトリを強制再クローン（記録済みのURL・refと一致する場合も再クローン） |
 
-クローン時に、取得元URL・refに加えて実際にクローンした版を記録します。クローンしたコミットにちょうど一致するタグがあればタグ名、無ければ短縮コミットハッシュです。`status`・`info`では`[version: ...]`として表示します。判定はローカルのみで行い、追加のネットワークアクセスはしません。この機能の導入前に追加したプラグイン、`--force`なしで既存ディレクトリを管理下に採用したプラグイン、`[manual]`のプラグインには版が記録されません。記録するには`add-plugin --force`を再実行してください。
+クローン時に、取得元URL・refに加えて実際にクローンした版を記録します。クローンしたコミットにちょうど一致するタグがあればタグ名、無ければ短縮コミットハッシュです。`status`・`info`では`[version: ...]`として表示します。判定はローカルのみで行い、追加のネットワークアクセスはしません。この機能の導入前に追加したプラグイン、`--force`なしで既存ディレクトリを管理下に採用したプラグイン、`[manual]`のプラグインには版が記録されません。記録するには、`add-plugin --force`を再実行してください（URL・refが記録済みの内容と同じでも再クローンし、版を記録します）。この再実行は、`--ref`を省略して追加したプラグインを、既定ブランチの最新の内容へ取り直す用途にも使えます。
 ---
 
 ## `remove-plugin` — プラグイン削除

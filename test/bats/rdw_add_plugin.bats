@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # test/bats/rdw_add_plugin.bats
 # 結合テスト: add-plugin サブコマンド
-# 根拠要件: RDC-REQ-F1201〜F1209, RDC-REQ-F0937〜F0949, RDC-REQ-F0953
+# 根拠要件: RDC-REQ-F1201〜F1209, RDC-REQ-F0937〜F0949, RDC-REQ-F0953, RDC-REQ-F1487
 
 source test/helpers/rdw_helpers.sh
 
@@ -43,8 +43,8 @@ teardown() {
 
 # ---- 導入済み判定（冪等性・再クローン・URL 不一致） ----
 
-# RDC-REQ-F1203(a) / RDC-REQ-F0939: URL と ref が一致する場合は導入済みメッセージで正常終了し .rdc_state を変更しない
-@test "[RDC-REQ-F0939] add-plugin: URL と ref が一致する場合は導入済みメッセージで正常終了し .rdc_state を変更しない" {
+# RDC-REQ-F1203(a) / RDC-REQ-F0939: URL と ref が一致し --force なしの場合は導入済みメッセージで正常終了し .rdc_state を変更しない
+@test "[RDC-REQ-F0939] add-plugin: URL と ref が一致し --force なしの場合は導入済みメッセージで正常終了し .rdc_state を変更しない" {
   mkdir -p "$WS/plugins/existing_plugin" "$WS/.rdc_plugins"
   # メタデータファイルで既存情報を記録（同 URL・同 ref）
   printf 'git_url=https://example.com/existing_plugin.git\nref=\n' \
@@ -391,4 +391,94 @@ _f1479_sidecar_version() {
   [ -f "$WS/.rdc_plugins/adopted_plugin" ]
   ! grep -q "^version=" "$WS/.rdc_plugins/adopted_plugin"
   grep -qx "ref=v1.0.0" "$WS/.rdc_plugins/adopted_plugin"
+}
+
+# ---- URL・ref 一致（ケース a）での --force 再クローン (RDC-REQ-F1487) ----
+
+# RDC-REQ-F1487: URL・ref 一致 + --force なしは既存動作（ディレクトリ・サイドカー・状態を変更しない）
+@test "[RDC-REQ-F1487] add-plugin: URL・ref 一致で --force なしはディレクトリ・サイドカーを変更しない" {
+  mkdir -p "$WS/plugins/match_plugin" "$WS/.rdc_plugins"
+  touch "$WS/plugins/match_plugin/stale_marker"
+  printf 'git_url=https://example.com/match_plugin.git\nref=\n' > "$WS/.rdc_plugins/match_plugin"
+  cd "$WS"
+  run rdw add-plugin https://example.com/match_plugin.git --name match_plugin
+  [ "$status" -eq 0 ]
+  [ -f "$WS/plugins/match_plugin/stale_marker" ]
+  [ "$(cat "$WS/.rdc_plugins/match_plugin")" = "$(printf 'git_url=https://example.com/match_plugin.git\nref=')" ]
+  [ -z "$(rdw_read_state "$WS" "plugins_last_changed")" ]
+}
+
+# RDC-REQ-F1487: URL・ref 一致（ref 省略同士）でも --force で削除して再クローンし状態を更新する
+@test "[RDC-REQ-F1487] add-plugin: URL・ref 一致（ref 省略）でも --force で再クローンし .rdc_state を更新する" {
+  mkdir -p "$WS/plugins/match_plugin" "$WS/.rdc_plugins"
+  touch "$WS/plugins/match_plugin/stale_marker"
+  printf 'git_url=https://example.com/match_plugin.git\nref=\n' > "$WS/.rdc_plugins/match_plugin"
+  cd "$WS"
+  run rdw add-plugin https://example.com/match_plugin.git --name match_plugin --force
+  [ "$status" -eq 0 ]
+  [ -z "$(echo "$output" | grep -i "Nothing to do")" ]
+  [ ! -f "$WS/plugins/match_plugin/stale_marker" ]
+  [ -d "$WS/plugins/match_plugin" ]
+  grep -qx "git_url=https://example.com/match_plugin.git" "$WS/.rdc_plugins/match_plugin"
+  [ "$(rdw_read_state "$WS" "migrate_status")" = "pending" ]
+  [ "$(rdw_read_state "$WS" "check_status")" = "pending" ]
+  [ -n "$(rdw_read_state "$WS" "plugins_last_changed")" ]
+}
+
+# RDC-REQ-F1487: URL・ref 一致（ref 指定同士）でも --force で再クローンされる
+@test "[RDC-REQ-F1487] add-plugin: URL・ref 一致（ref 指定）でも --force で再クローンし追跡情報を維持する" {
+  mkdir -p "$WS/plugins/match_ref_plugin" "$WS/.rdc_plugins"
+  touch "$WS/plugins/match_ref_plugin/stale_marker"
+  printf 'git_url=https://example.com/match_ref_plugin.git\nref=v1.0.0\n' \
+    > "$WS/.rdc_plugins/match_ref_plugin"
+  cd "$WS"
+  run rdw add-plugin https://example.com/match_ref_plugin.git \
+    --name match_ref_plugin --ref v1.0.0 --force
+  [ "$status" -eq 0 ]
+  [ ! -f "$WS/plugins/match_ref_plugin/stale_marker" ]
+  grep -qx "ref=v1.0.0" "$WS/.rdc_plugins/match_ref_plugin"
+  [ "$(rdw_read_state "$WS" "migrate_status")" = "pending" ]
+}
+
+# RDC-REQ-F1487: 版情報なしのサイドカー（記録導入前に追加）に --force を指定すると再クローン後に version= が記録される
+@test "[RDC-REQ-F1487] add-plugin: version= の無いサイドカーに --force を指定すると再クローン後に version= を記録する" {
+  unset RDC_ALLOW_MOCK
+  _f1479_make_repo
+  git -C "$F1479_REPO" tag v1.0.0
+  mkdir -p "$WS/plugins/legacy_plugin" "$WS/.rdc_plugins"
+  printf 'git_url=file://%s\nref=\n' "$F1479_REPO" > "$WS/.rdc_plugins/legacy_plugin"
+  cd "$WS"
+  run rdw add-plugin "file://$F1479_REPO" --name legacy_plugin --force
+  [ "$status" -eq 0 ]
+  [ "$(_f1479_sidecar_version legacy_plugin)" = "v1.0.0" ]
+  [ "$(grep -c '^version=' "$WS/.rdc_plugins/legacy_plugin")" -eq 1 ]
+}
+
+# RDC-REQ-F1487: ref 省略のプラグインを --force で最新内容へ取り直せる（版情報が更新される）
+@test "[RDC-REQ-F1487] add-plugin: ref 省略のプラグインを --force で最新内容へ取り直し version= を更新する" {
+  unset RDC_ALLOW_MOCK
+  _f1479_make_repo
+  cd "$WS"
+  run rdw add-plugin "file://$F1479_REPO" --name latest_plugin
+  [ "$status" -eq 0 ]
+  old=$(_f1479_sidecar_version latest_plugin)
+  _f1479_commit "second"
+  run rdw add-plugin "file://$F1479_REPO" --name latest_plugin --force
+  [ "$status" -eq 0 ]
+  new=$(_f1479_sidecar_version latest_plugin)
+  [ "$new" = "$(git -C "$F1479_REPO" rev-parse --short HEAD)" ]
+  [ "$new" != "$old" ]
+}
+
+# RDC-REQ-F1487: --force 再クローンで git clone が失敗した場合は失敗終了し、不完全なディレクトリが残らない
+@test "[RDC-REQ-F1487] add-plugin: URL・ref 一致の --force 再クローンで git clone が失敗した場合は失敗終了する" {
+  mkdir -p "$WS/plugins/match_fail_plugin" "$WS/.rdc_plugins"
+  printf 'git_url=https://example.com/match_fail_plugin.git\nref=\n' \
+    > "$WS/.rdc_plugins/match_fail_plugin"
+  export RDC_MOCK_GIT_CLONE_FAIL=1
+  cd "$WS"
+  run rdw add-plugin https://example.com/match_fail_plugin.git --name match_fail_plugin --force
+  [ "$status" -ne 0 ]
+  echo "$output" | grep -qi "fail\|失敗\|error\|clone"
+  [ ! -d "$WS/plugins/match_fail_plugin" ]
 }

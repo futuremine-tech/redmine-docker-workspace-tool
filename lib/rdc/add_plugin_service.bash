@@ -82,7 +82,13 @@ add_plugin_service_run() {
       ;;
 
     match)
+      # ケース (a): --force なしは冪等（何もしない）、--force ありは (b)(c)(d) と同様に再クローンする
+      if [[ "$force" == "true" ]]; then
+        _add_plugin_reclone "$workspace" "$plugin_name" "$plugin_dir" "$git_url" "$ref_option"
+        return $?
+      fi
       echo "Plugin '$plugin_name' is already installed with matching URL and ref. Nothing to do."
+      echo "To re-clone it anyway (e.g. to refresh to the latest or record version info), re-run with --force."
       return 0
       ;;
 
@@ -93,9 +99,7 @@ add_plugin_service_run() {
         echo "  then re-run 'add-plugin'. To bypass this check, use --force." >&2
         return 1
       fi
-      rm -rf "$plugin_dir"
-      _add_plugin_do_clone "$workspace" "$plugin_name" "$plugin_dir" "$git_url" "$ref_option" || return $?
-      _add_plugin_finalize_clone "$workspace" "$plugin_name" "$plugin_dir" "$git_url" "$ref_option"
+      _add_plugin_reclone "$workspace" "$plugin_name" "$plugin_dir" "$git_url" "$ref_option"
       ;;
 
     url_diff)
@@ -105,19 +109,15 @@ add_plugin_service_run() {
         echo "  To bypass, use --force." >&2
         return 1
       fi
-      rm -rf "$plugin_dir"
-      _add_plugin_do_clone "$workspace" "$plugin_name" "$plugin_dir" "$git_url" "$ref_option" || return $?
-      _add_plugin_finalize_clone "$workspace" "$plugin_name" "$plugin_dir" "$git_url" "$ref_option"
+      _add_plugin_reclone "$workspace" "$plugin_name" "$plugin_dir" "$git_url" "$ref_option"
       ;;
 
     untracked)
       # ケース (d): サイドカーなし。--force なしはメタデータ登録のみ（ディレクトリ保持）、
       # --force ありは (b)・(c) と同様に既存ディレクトリを削除して再クローンする
       if [[ "$force" == "true" ]]; then
-        rm -rf "$plugin_dir"
-        _add_plugin_do_clone "$workspace" "$plugin_name" "$plugin_dir" "$git_url" "$ref_option" || return $?
-        _add_plugin_finalize_clone "$workspace" "$plugin_name" "$plugin_dir" "$git_url" "$ref_option"
-        return 0
+        _add_plugin_reclone "$workspace" "$plugin_name" "$plugin_dir" "$git_url" "$ref_option"
+        return $?
       fi
       add_plugin_service_write_plugin_ref "$workspace" "$plugin_name" "$git_url" "$ref_option"
       local timestamp
@@ -131,6 +131,17 @@ add_plugin_service_run() {
       return 0
       ;;
   esac
+}
+
+# _add_plugin_reclone()
+# --force 指定時の再クローン: 既存ディレクトリを削除し、指定 URL・ref でクローンして
+# サイドカー・state を更新する（ケース a・b・c・d 共通）
+# args: workspace, plugin_name, plugin_dir, git_url, ref_option
+_add_plugin_reclone() {
+  local workspace="$1" plugin_name="$2" plugin_dir="$3" git_url="$4" ref_option="$5"
+  rm -rf "$plugin_dir"
+  _add_plugin_do_clone "$workspace" "$plugin_name" "$plugin_dir" "$git_url" "$ref_option" || return $?
+  _add_plugin_finalize_clone "$workspace" "$plugin_name" "$plugin_dir" "$git_url" "$ref_option"
 }
 
 # _add_plugin_do_clone()
@@ -287,7 +298,7 @@ add_plugin_service_usage() {
   echo "Options:"
   echo "  --name <plugin_name>   Directory name under plugins/ (default: basename of git_url)"
   echo "  --ref <tag_or_branch>  Tag or branch to clone (default: remote default branch)"
-  echo "  --force, -f            Force re-clone when URL or ref differs from recorded"
+  echo "  --force, -f            Force re-clone (also when URL and ref match the recorded ones)"
   echo "  --help, -h             Show this help"
   echo ""
   echo "After adding a plugin, run:"

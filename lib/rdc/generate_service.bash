@@ -414,7 +414,7 @@ generate_service_run() {
 }
 
 # _generate_service_buildx_supports_check()
-# 使用中の docker buildx が --check オプションに対応しているか判定する (RDC-REQ-F1474, RDC-REQ-F1476)
+# 使用中の docker buildx が --check オプションに対応しているか判定する (RDC-REQ-F1484, RDC-REQ-F1485)
 # --check は Buildx 0.15.0 以降で利用可能（公式ドキュメント記載の要件）
 # returns: 0 対応している, 1 対応していない（バージョン取得不能時も1）
 _generate_service_buildx_supports_check() {
@@ -430,8 +430,8 @@ _generate_service_buildx_supports_check() {
 }
 
 # generate_service_validate_dockerfile_syntax()
-# 生成した Dockerfile 全体の構文を docker buildx build --check で検証する (RDC-REQ-F1474)
-# 使用中の buildx が --check 未対応の場合は検証をスキップし警告を表示する (RDC-REQ-F1476)
+# 生成した Dockerfile 全体の構文を docker buildx build --check で検証する (RDC-REQ-F1484)
+# 使用中の buildx が --check 未対応の場合は検証をスキップし警告を表示する (RDC-REQ-F1485)
 # args: compose_dir
 # returns: 0 構文OK・または検証スキップ, 1 構文エラー（エラー内容は logger_error で出力済み）
 generate_service_validate_dockerfile_syntax() {

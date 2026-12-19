@@ -1138,76 +1138,67 @@ ENVEOF
   unset RDC_MOCK_SKIP_IMAGE_EXTRACT
 }
 
-# ---- pre_build hook (RDC-REQ-F1472 / F1473 / F1474 / F1475) ----
+# ---- build hook ドロップインディレクトリ (RDC-REQ-F1482 / F1483 / F1484 / F1485 / F1486) ----
 
-# RDC-REQ-F1472: pre_build.dockerfile が存在する場合、通常 build の Dockerfile の FROM 直後にその内容が挿入される
-@test "[RDC-REQ-F1472] generate: pre_build.dockerfile が存在する場合、生成された Dockerfile の FROM 直後にその内容が挿入される" {
-  echo "RUN echo pre-build-marker-F1472" > "$WS/pre_build.dockerfile"
+# RDC-REQ-F1482/F1483: pre_build.d/・post_build.d/ の内容が、生成された Dockerfile の所定の位置に挿入される
+@test "[RDC-REQ-F1482] generate: pre_build.d/・post_build.d/ の内容が生成された Dockerfile の所定の位置に挿入される" {
+  mkdir -p "$WS/pre_build.d" "$WS/post_build.d"
+  echo "RUN echo pre-build-marker-F1482" > "$WS/pre_build.d/10-pre"
+  echo "RUN echo post-build-marker-F1483" > "$WS/post_build.d/10-post"
   export RDC_ALLOW_MOCK=1
   export RDC_MOCK_SKIP_IMAGE_EXTRACT=1
   export RDC_THEMES_CONTAINER_PATH=/usr/src/redmine/themes
   cd "$WS"
   run rdw generate
   [ "$status" -eq 0 ]
-  grep -q "pre-build-marker-F1472" "$WS/Dockerfile"
+  local from_n pre_n bundle_n post_n
+  from_n=$(grep -n '^FROM ' "$WS/Dockerfile" | head -1 | cut -d: -f1)
+  pre_n=$(grep -n "pre-build-marker-F1482" "$WS/Dockerfile" | head -1 | cut -d: -f1)
+  bundle_n=$(grep -n 'bundle install$' "$WS/Dockerfile" | head -1 | cut -d: -f1)
+  post_n=$(grep -n "post-build-marker-F1483" "$WS/Dockerfile" | head -1 | cut -d: -f1)
+  [ -n "$pre_n" ]
+  [ -n "$post_n" ]
+  [ "$pre_n" -gt "$from_n" ]
+  [ "$pre_n" -lt "$bundle_n" ]
+  [ "$post_n" -gt "$bundle_n" ]
   unset RDC_MOCK_SKIP_IMAGE_EXTRACT
 }
 
-# RDC-REQ-F1472: pre_build.dockerfile が存在しない場合、Dockerfile に追加の挿入が無い（回帰確認）
-@test "[RDC-REQ-F1472] generate: pre_build.dockerfile が存在しない場合、Dockerfile に追加の挿入が無い（回帰確認）" {
-  export RDC_ALLOW_MOCK=1
-  export RDC_MOCK_SKIP_IMAGE_EXTRACT=1
-  export RDC_THEMES_CONTAINER_PATH=/usr/src/redmine/themes
-  cd "$WS"
-  run rdw generate
-  [ "$status" -eq 0 ]
-  ! grep -q "pre-build-marker" "$WS/Dockerfile"
-  unset RDC_MOCK_SKIP_IMAGE_EXTRACT
-}
-
-# RDC-REQ-F1473: pre_build.deployment.dockerfile が存在する場合、--deployment の Dockerfile の FROM 直後にその内容が挿入される
-@test "[RDC-REQ-F1473] generate --deployment: pre_build.deployment.dockerfile が存在する場合、生成された Dockerfile の FROM 直後にその内容が挿入される" {
+# RDC-REQ-F1483: --deployment 指定でも、通常 build と同じ pre_build.d/・post_build.d/ が挿入される
+@test "[RDC-REQ-F1483] generate --deployment: pre_build.d/・post_build.d/ の内容が Dockerfile に挿入される" {
   printf 'GEM\n  remote: https://rubygems.org/\nBUNDLED WITH\n  2.4.0\n' > "$WS/Gemfile.lock"
-  echo "RUN echo pre-build-marker-F1473" > "$WS/pre_build.deployment.dockerfile"
+  mkdir -p "$WS/pre_build.d" "$WS/post_build.d"
+  echo "RUN echo pre-build-marker-deploy" > "$WS/pre_build.d/10-pre"
+  echo "RUN echo post-build-marker-deploy" > "$WS/post_build.d/10-post"
   export RDC_ALLOW_MOCK=1
   export RDC_MOCK_SKIP_IMAGE_EXTRACT=1
   export RDC_THEMES_CONTAINER_PATH=/usr/src/redmine/themes
   cd "$WS"
   run rdw generate --deployment
   [ "$status" -eq 0 ]
-  grep -q "pre-build-marker-F1473" "$WS/Dockerfile"
+  local bundle_n post_n
+  bundle_n=$(grep -n 'bundle install --deployment$' "$WS/Dockerfile" | head -1 | cut -d: -f1)
+  post_n=$(grep -n "post-build-marker-deploy" "$WS/Dockerfile" | head -1 | cut -d: -f1)
+  grep -q "pre-build-marker-deploy" "$WS/Dockerfile"
+  [ -n "$post_n" ]
+  [ "$post_n" -gt "$bundle_n" ]
   unset RDC_MOCK_SKIP_IMAGE_EXTRACT
 }
 
-# RDC-REQ-F1473: pre_build.dockerfile のみ存在する場合、--deployment の Dockerfile には挿入されない（独立性）
-@test "[RDC-REQ-F1473] generate --deployment: pre_build.dockerfile のみ存在する場合、deployment build には挿入されない（独立性）" {
-  printf 'GEM\n  remote: https://rubygems.org/\nBUNDLED WITH\n  2.4.0\n' > "$WS/Gemfile.lock"
-  echo "RUN echo pre-build-marker-normal-only" > "$WS/pre_build.dockerfile"
-  export RDC_ALLOW_MOCK=1
-  export RDC_MOCK_SKIP_IMAGE_EXTRACT=1
-  export RDC_THEMES_CONTAINER_PATH=/usr/src/redmine/themes
-  cd "$WS"
-  run rdw generate --deployment
-  [ "$status" -eq 0 ]
-  ! grep -q "pre-build-marker-normal-only" "$WS/Dockerfile"
-  unset RDC_MOCK_SKIP_IMAGE_EXTRACT
-}
-
-# RDC-REQ-F1473: pre_build.deployment.dockerfile のみ存在する場合、通常 build には挿入されない（独立性）
-@test "[RDC-REQ-F1473] generate: pre_build.deployment.dockerfile のみ存在する場合、通常 build には挿入されない（独立性）" {
-  echo "RUN echo pre-build-marker-deployment-only" > "$WS/pre_build.deployment.dockerfile"
+# RDC-REQ-F1482: ディレクトリが存在しない場合、Dockerfile に追加の挿入が無い（回帰確認）
+@test "[RDC-REQ-F1482] generate: pre_build.d/ が存在しない場合、Dockerfile に追加の挿入が無い（回帰確認）" {
   export RDC_ALLOW_MOCK=1
   export RDC_MOCK_SKIP_IMAGE_EXTRACT=1
   export RDC_THEMES_CONTAINER_PATH=/usr/src/redmine/themes
   cd "$WS"
   run rdw generate
   [ "$status" -eq 0 ]
-  ! grep -q "pre-build-marker-deployment-only" "$WS/Dockerfile"
+  if grep -q "build-marker" "$WS/Dockerfile"; then false; fi
   unset RDC_MOCK_SKIP_IMAGE_EXTRACT
 }
 
-# RDC-REQ-F1474: スニペット挿入後の Dockerfile に構文エラーがある場合、docker compose build 実行前（generate時点）に失敗終了する
-@test "[RDC-REQ-F1474] generate: Dockerfile の構文エラーがある場合、generate 時点で失敗終了しエラー内容を示す" {
+# RDC-REQ-F1484: 挿入後の Dockerfile に構文エラーがある場合、docker compose build 実行前（generate時点）に失敗終了する
+@test "[RDC-REQ-F1484] generate: Dockerfile の構文エラーがある場合、generate 時点で失敗終了しエラー内容を示す" {
   export RDC_ALLOW_MOCK=1
   export RDC_MOCK_SKIP_IMAGE_EXTRACT=1
   export RDC_THEMES_CONTAINER_PATH=/usr/src/redmine/themes
@@ -1220,8 +1211,8 @@ ENVEOF
   unset RDC_MOCK_DOCKERFILE_SYNTAX_INVALID
 }
 
-# RDC-REQ-F1474: 構文エラーが無い場合（スニペット未使用時を含む）、構文検証で generate が失敗しない
-@test "[RDC-REQ-F1474] generate: 構文エラーが無い場合は構文検証で失敗せず完了する" {
+# RDC-REQ-F1484: 構文エラーが無い場合（ディレクトリ未使用時を含む）、構文検証で generate が失敗しない
+@test "[RDC-REQ-F1484] generate: 構文エラーが無い場合は構文検証で失敗せず完了する" {
   export RDC_ALLOW_MOCK=1
   export RDC_MOCK_SKIP_IMAGE_EXTRACT=1
   export RDC_THEMES_CONTAINER_PATH=/usr/src/redmine/themes
@@ -1231,21 +1222,8 @@ ENVEOF
   unset RDC_MOCK_SKIP_IMAGE_EXTRACT
 }
 
-# RDC-REQ-F1475: pre_build.dockerfile / pre_build.deployment.dockerfile の内容・雛形を自動生成しない
-@test "[RDC-REQ-F1475] generate: pre_build.dockerfile / pre_build.deployment.dockerfile の雛形を自動生成しない" {
-  export RDC_ALLOW_MOCK=1
-  export RDC_MOCK_SKIP_IMAGE_EXTRACT=1
-  export RDC_THEMES_CONTAINER_PATH=/usr/src/redmine/themes
-  cd "$WS"
-  run rdw generate
-  [ "$status" -eq 0 ]
-  [ ! -f "$WS/pre_build.dockerfile" ]
-  [ ! -f "$WS/pre_build.deployment.dockerfile" ]
-  unset RDC_MOCK_SKIP_IMAGE_EXTRACT
-}
-
-# RDC-REQ-F1476: 使用するBuildxが--check未対応の場合、構文検証をスキップし警告を表示してgenerateを継続する
-@test "[RDC-REQ-F1476] generate: Buildxが--check未対応の場合は構文検証をスキップし警告を表示して正常終了する" {
+# RDC-REQ-F1485: 使用するBuildxが--check未対応の場合、構文検証をスキップし警告を表示してgenerateを継続する
+@test "[RDC-REQ-F1485] generate: Buildxが--check未対応の場合は構文検証をスキップし警告を表示して正常終了する" {
   export RDC_ALLOW_MOCK=1
   export RDC_MOCK_SKIP_IMAGE_EXTRACT=1
   export RDC_THEMES_CONTAINER_PATH=/usr/src/redmine/themes
@@ -1256,6 +1234,19 @@ ENVEOF
   echo "$output" | grep -qi "does not support"
   unset RDC_MOCK_SKIP_IMAGE_EXTRACT
   unset RDC_MOCK_BUILDX_CHECK_UNSUPPORTED
+}
+
+# RDC-REQ-F1486: pre_build.d/・post_build.d/ とその中のファイルを自動生成しない
+@test "[RDC-REQ-F1486] generate: pre_build.d/・post_build.d/ を自動生成しない" {
+  export RDC_ALLOW_MOCK=1
+  export RDC_MOCK_SKIP_IMAGE_EXTRACT=1
+  export RDC_THEMES_CONTAINER_PATH=/usr/src/redmine/themes
+  cd "$WS"
+  run rdw generate
+  [ "$status" -eq 0 ]
+  [ ! -e "$WS/pre_build.d" ]
+  [ ! -e "$WS/post_build.d" ]
+  unset RDC_MOCK_SKIP_IMAGE_EXTRACT
 }
 
 # ---- --log-stdout オプション ----

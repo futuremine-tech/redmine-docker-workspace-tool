@@ -1196,49 +1196,172 @@ EOF
   unset RDC_DEPLOYMENT_BUILD
 }
 
-# ---- ComposeRenderer: pre_build hook (RDC-REQ-F1472 / F1473) ----
+# ---- ComposeRenderer: build hook ドロップインディレクトリ (RDC-REQ-F1482 / F1483) ----
 
-# RDC-REQ-F1472: pre_build.dockerfile が存在する場合、通常 build の FROM 直後に内容が挿入される
-@test "[RDC-REQ-F1472] ComposeRenderer: pre_build.dockerfile が存在する場合、FROM 直後にその内容が挿入される" {
+# RDC-REQ-F1482: pre_build.d/ の複数ファイルが、ファイル名の昇順に結合されて FROM 直後に挿入される
+@test "[RDC-REQ-F1482] ComposeRenderer: pre_build.d/ の複数ファイルがファイル名の昇順で FROM 直後に挿入される" {
   export RDC_WORKSPACE_PATH="$WS"
-  echo "RUN echo pre-build-marker-F1472" > "$WS/pre_build.dockerfile"
+  mkdir -p "$WS/pre_build.d"
+  echo "RUN echo marker-second" > "$WS/pre_build.d/20-second"
+  echo "RUN echo marker-first" > "$WS/pre_build.d/10-first"
   run compose_renderer_render_dockerfile
   [ "$status" -eq 0 ]
-  local from_line_num marker_line_num cjk_line_num
-  from_line_num=$(echo "$output" | grep -n '^FROM ' | head -1 | cut -d: -f1)
-  marker_line_num=$(echo "$output" | grep -n "pre-build-marker-F1472" | head -1 | cut -d: -f1)
-  cjk_line_num=$(echo "$output" | grep -n "Install CJK fonts" | head -1 | cut -d: -f1)
-  [ -n "$marker_line_num" ]
-  [ "$marker_line_num" -gt "$from_line_num" ]
-  [ "$marker_line_num" -lt "$cjk_line_num" ]
+  local from_n first_n second_n cjk_n
+  from_n=$(echo "$output" | grep -n '^FROM ' | head -1 | cut -d: -f1)
+  first_n=$(echo "$output" | grep -n "marker-first" | head -1 | cut -d: -f1)
+  second_n=$(echo "$output" | grep -n "marker-second" | head -1 | cut -d: -f1)
+  cjk_n=$(echo "$output" | grep -n "Install CJK fonts" | head -1 | cut -d: -f1)
+  [ -n "$first_n" ]
+  [ -n "$second_n" ]
+  [ "$first_n" -gt "$from_n" ]
+  [ "$first_n" -lt "$second_n" ]
+  [ "$second_n" -lt "$cjk_n" ]
 }
 
-# RDC-REQ-F1473: pre_build.deployment.dockerfile が存在する場合、deployment build の FROM 直後に内容が挿入される
-@test "[RDC-REQ-F1473] ComposeRenderer: pre_build.deployment.dockerfile が存在する場合、deployment build の FROM 直後にその内容が挿入される" {
+# RDC-REQ-F1482: --deployment 指定 build でも同じ pre_build.d/ が FROM 直後に挿入される
+@test "[RDC-REQ-F1482] ComposeRenderer: deployment build でも pre_build.d/ の内容が FROM 直後に挿入される" {
   export RDC_WORKSPACE_PATH="$WS"
   export RDC_DEPLOYMENT_BUILD="true"
-  echo "RUN echo pre-build-marker-F1473" > "$WS/pre_build.deployment.dockerfile"
+  mkdir -p "$WS/pre_build.d"
+  echo "RUN echo marker-deploy" > "$WS/pre_build.d/10-a"
   run compose_renderer_render_dockerfile
   [ "$status" -eq 0 ]
-  local from_line_num marker_line_num cjk_line_num
-  from_line_num=$(echo "$output" | grep -n '^FROM ' | head -1 | cut -d: -f1)
-  marker_line_num=$(echo "$output" | grep -n "pre-build-marker-F1473" | head -1 | cut -d: -f1)
-  cjk_line_num=$(echo "$output" | grep -n "Install CJK fonts" | head -1 | cut -d: -f1)
-  [ -n "$marker_line_num" ]
-  [ "$marker_line_num" -gt "$from_line_num" ]
-  [ "$marker_line_num" -lt "$cjk_line_num" ]
+  local from_n marker_n cjk_n
+  from_n=$(echo "$output" | grep -n '^FROM ' | head -1 | cut -d: -f1)
+  marker_n=$(echo "$output" | grep -n "marker-deploy" | head -1 | cut -d: -f1)
+  cjk_n=$(echo "$output" | grep -n "Install CJK fonts" | head -1 | cut -d: -f1)
+  [ -n "$marker_n" ]
+  [ "$marker_n" -gt "$from_n" ]
+  [ "$marker_n" -lt "$cjk_n" ]
   unset RDC_DEPLOYMENT_BUILD
 }
 
-# RDC-REQ-F1472/F1473: スニペットファイルが存在しない場合、FROM 直後に追加の挿入が無い（回帰確認）
-@test "[RDC-REQ-F1472] ComposeRenderer: pre_build.dockerfile が存在しない場合、FROM 直後に追加の挿入が無い（回帰確認）" {
+# RDC-REQ-F1482/F1483: ディレクトリが存在しない場合・空の場合、出力は既存の内容と変わらない（回帰確認）
+@test "[RDC-REQ-F1482] ComposeRenderer: pre_build.d/・post_build.d/ が存在しない・空の場合、出力が変わらない（回帰確認）" {
   export RDC_WORKSPACE_PATH="$WS"
   run compose_renderer_render_dockerfile
   [ "$status" -eq 0 ]
-  local from_line_num next_line
-  from_line_num=$(echo "$output" | grep -n '^FROM ' | head -1 | cut -d: -f1)
-  next_line=$(echo "$output" | sed -n "$((from_line_num + 2))p")
+  local baseline="$output"
+  local from_n next_line
+  from_n=$(echo "$baseline" | grep -n '^FROM ' | head -1 | cut -d: -f1)
+  next_line=$(echo "$baseline" | sed -n "$((from_n + 2))p")
   [[ "$next_line" == "# Install CJK fonts"* ]]
+  mkdir -p "$WS/pre_build.d" "$WS/post_build.d"
+  run compose_renderer_render_dockerfile
+  [ "$status" -eq 0 ]
+  [ "$output" = "$baseline" ]
+}
+
+# RDC-REQ-F1482: 名前が . で始まるファイル・.bak で終わるファイル・サブディレクトリ内のファイルは挿入されない
+@test "[RDC-REQ-F1482] ComposeRenderer: .始まり・.bak終わりのファイルとサブディレクトリ内のファイルは挿入されない" {
+  export RDC_WORKSPACE_PATH="$WS"
+  mkdir -p "$WS/pre_build.d/sub"
+  echo "RUN echo marker-ok" > "$WS/pre_build.d/10-ok"
+  echo "RUN echo marker-hidden" > "$WS/pre_build.d/.hidden"
+  echo "RUN echo marker-backup" > "$WS/pre_build.d/10-ok.bak"
+  echo "RUN echo marker-sub" > "$WS/pre_build.d/sub/20-sub"
+  run compose_renderer_render_dockerfile
+  [ "$status" -eq 0 ]
+  echo "$output" | grep -q "marker-ok"
+  if echo "$output" | grep -q "marker-hidden"; then false; fi
+  if echo "$output" | grep -q "marker-backup"; then false; fi
+  if echo "$output" | grep -q "marker-sub"; then false; fi
+}
+
+# RDC-REQ-F1482: 末尾に改行の無いファイルの次のファイルは、改行で区切られて別の行から始まる
+@test "[RDC-REQ-F1482] ComposeRenderer: 末尾改行の無いファイルの次のファイルは別の行から始まる" {
+  export RDC_WORKSPACE_PATH="$WS"
+  mkdir -p "$WS/pre_build.d"
+  printf 'RUN echo marker-a' > "$WS/pre_build.d/10-a"
+  printf 'RUN echo marker-b\n' > "$WS/pre_build.d/20-b"
+  run compose_renderer_render_dockerfile
+  [ "$status" -eq 0 ]
+  echo "$output" | grep -qx "RUN echo marker-a"
+  echo "$output" | grep -qx "RUN echo marker-b"
+}
+
+# RDC-REQ-F1482: 旧 pre_build.dockerfile / pre_build.deployment.dockerfile は認識されない
+@test "[RDC-REQ-F1482] ComposeRenderer: 旧 pre_build.dockerfile・pre_build.deployment.dockerfile は挿入されない" {
+  export RDC_WORKSPACE_PATH="$WS"
+  echo "RUN echo marker-legacy" > "$WS/pre_build.dockerfile"
+  run compose_renderer_render_dockerfile
+  [ "$status" -eq 0 ]
+  if echo "$output" | grep -q "marker-legacy"; then false; fi
+  export RDC_DEPLOYMENT_BUILD="true"
+  echo "RUN echo marker-legacy-deploy" > "$WS/pre_build.deployment.dockerfile"
+  run compose_renderer_render_dockerfile
+  [ "$status" -eq 0 ]
+  if echo "$output" | grep -q "marker-legacy"; then false; fi
+  unset RDC_DEPLOYMENT_BUILD
+}
+
+# RDC-REQ-F1483: post_build.d/ の内容は通常 build の bundle install の直後に挿入され、FROM 直後には挿入されない
+@test "[RDC-REQ-F1483] ComposeRenderer: post_build.d/ の内容が bundle install の直後に挿入される" {
+  export RDC_WORKSPACE_PATH="$WS"
+  mkdir -p "$WS/post_build.d"
+  echo "RUN echo marker-post-b" > "$WS/post_build.d/20-b"
+  echo "RUN echo marker-post-a" > "$WS/post_build.d/10-a"
+  run compose_renderer_render_dockerfile
+  [ "$status" -eq 0 ]
+  local bundle_n a_n b_n cjk_n
+  bundle_n=$(echo "$output" | grep -n 'bundle install$' | head -1 | cut -d: -f1)
+  a_n=$(echo "$output" | grep -n "marker-post-a" | head -1 | cut -d: -f1)
+  b_n=$(echo "$output" | grep -n "marker-post-b" | head -1 | cut -d: -f1)
+  cjk_n=$(echo "$output" | grep -n "Install CJK fonts" | head -1 | cut -d: -f1)
+  [ -n "$bundle_n" ]
+  [ -n "$a_n" ]
+  [ "$a_n" -gt "$bundle_n" ]
+  [ "$a_n" -lt "$b_n" ]
+  [ "$a_n" -gt "$cjk_n" ]
+}
+
+# RDC-REQ-F1483: deployment build でも bundle install --deployment の直後に挿入される
+@test "[RDC-REQ-F1483] ComposeRenderer: deployment build でも post_build.d/ の内容が bundle install --deployment の直後に挿入される" {
+  export RDC_WORKSPACE_PATH="$WS"
+  export RDC_DEPLOYMENT_BUILD="true"
+  mkdir -p "$WS/post_build.d"
+  echo "RUN echo marker-post-deploy" > "$WS/post_build.d/10-a"
+  run compose_renderer_render_dockerfile
+  [ "$status" -eq 0 ]
+  local bundle_n marker_n
+  bundle_n=$(echo "$output" | grep -n 'bundle install --deployment$' | head -1 | cut -d: -f1)
+  marker_n=$(echo "$output" | grep -n "marker-post-deploy" | head -1 | cut -d: -f1)
+  [ -n "$bundle_n" ]
+  [ -n "$marker_n" ]
+  [ "$marker_n" -gt "$bundle_n" ]
+  unset RDC_DEPLOYMENT_BUILD
+}
+
+# RDC-REQ-F1483: アセットプリコンパイルを行う場合、post_build.d/ の内容はプリコンパイルより前に置かれる
+@test "[RDC-REQ-F1483] ComposeRenderer: post_build.d/ の内容はアセットプリコンパイルより前に置かれる" {
+  export RDC_WORKSPACE_PATH="$WS"
+  export RDC_THEMES_CONTAINER_PATH="/usr/src/redmine/themes"
+  mkdir -p "$WS/post_build.d"
+  echo "RUN echo marker-post-order" > "$WS/post_build.d/10-a"
+  run compose_renderer_render_dockerfile
+  [ "$status" -eq 0 ]
+  local marker_n precompile_n
+  marker_n=$(echo "$output" | grep -n "marker-post-order" | head -1 | cut -d: -f1)
+  precompile_n=$(echo "$output" | grep -n "assets:precompile" | head -1 | cut -d: -f1)
+  [ -n "$marker_n" ]
+  [ -n "$precompile_n" ]
+  [ "$marker_n" -lt "$precompile_n" ]
+}
+
+# RDC-REQ-F1483: post_build.d/ が存在しない・空の場合、出力は既存の内容と変わらない（回帰確認）
+@test "[RDC-REQ-F1483] ComposeRenderer: post_build.d/ が存在しない・空の場合、bundle install 直後に追加の挿入が無い（回帰確認）" {
+  export RDC_WORKSPACE_PATH="$WS"
+  run compose_renderer_render_dockerfile
+  [ "$status" -eq 0 ]
+  local baseline="$output"
+  mkdir -p "$WS/post_build.d"
+  run compose_renderer_render_dockerfile
+  [ "$status" -eq 0 ]
+  [ "$output" = "$baseline" ]
+  local bundle_n next_line
+  bundle_n=$(echo "$baseline" | grep -n 'bundle install$' | head -1 | cut -d: -f1)
+  next_line=$(echo "$baseline" | sed -n "$((bundle_n + 1))p")
+  [ -z "$next_line" ] || [[ "$next_line" == "LABEL "* ]] || [[ "$next_line" == "# Precompile"* ]]
 }
 
 # RDC-REQ-F0303H: テーマパスが /usr/src/redmine/themes のとき compose に build.args と secret_key_base が含まれる

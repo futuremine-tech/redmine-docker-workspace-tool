@@ -65,6 +65,27 @@ compose_renderer_resolve_image_name() {
   esac
 }
 
+# _compose_renderer_collect_hook_snippet()
+# ドロップインディレクトリ内の各ファイルを、ファイル名の昇順に（各ファイルの末尾を改行で終えて）結合して標準出力へ返す
+# (RDC-REQ-F1482, RDC-REQ-F1483, RDC-REQ-F1486)
+# 対象はディレクトリ直下の通常ファイル（リンク先が通常ファイルのシンボリックリンクを含む）。
+# 名前が . で始まるファイル・.bak で終わるファイル・サブディレクトリは対象外。
+# 並び順は LC_ALL=C のバイト順。ディレクトリが存在しない・対象ファイルが無い場合は何も出力しない。
+# args: dir
+_compose_renderer_collect_hook_snippet() {
+  local dir="${1:?dir required}"
+  [[ -d "$dir" ]] || return 0
+  local f
+  while IFS= read -r -d '' f; do
+    [[ -f "$f" ]] || continue
+    cat "$f"
+    # 末尾に改行の無いファイルの次のファイルが同じ行に続かないよう、改行を補う
+    if [[ -s "$f" && -n "$(tail -c1 "$f")" ]]; then
+      printf '\n'
+    fi
+  done < <(find "$dir" -mindepth 1 -maxdepth 1 ! -name '.*' ! -name '*.bak' -print0 | LC_ALL=C sort -z)
+}
+
 # compose_renderer_render_dockerfile()
 # Dockerfile 内容を標準出力へ返す
 # context env vars: RDC_WORKSPACE_PATH, RDC_PRODUCT, RDC_TARGET_IMAGE_TAG, RDC_DEPLOYMENT_BUILD,
@@ -85,18 +106,11 @@ compose_renderer_render_dockerfile() {
     needs_precompile=true
   fi
 
-  # カスタムビルドステップ挿入フック (RDC-REQ-F1472, RDC-REQ-F1473)
-  # 通常buildとdeployment buildは完全に独立したスニペットファイルを参照する（マージしない）
-  local pre_build_file
-  if [[ "$deployment_build" == "true" ]]; then
-    pre_build_file="$workspace_path/pre_build.deployment.dockerfile"
-  else
-    pre_build_file="$workspace_path/pre_build.dockerfile"
-  fi
-  local pre_build_snippet=""
-  if [[ -f "$pre_build_file" ]]; then
-    pre_build_snippet=$(cat "$pre_build_file")
-  fi
+  # カスタムビルドステップ挿入フック (RDC-REQ-F1482, RDC-REQ-F1483)
+  # 通常build・deployment build の双方に同じドロップインディレクトリを適用する
+  local pre_build_snippet post_build_snippet
+  pre_build_snippet=$(_compose_renderer_collect_hook_snippet "$workspace_path/pre_build.d")
+  post_build_snippet=$(_compose_renderer_collect_hook_snippet "$workspace_path/post_build.d")
 
   if [[ "$deployment_build" == "true" ]]; then
     cat <<EOF
@@ -121,6 +135,9 @@ RUN --mount=type=bind,source=plugins,target=/usr/src/redmine/plugins \
   --mount=type=bind,source=config/database.yml,target=/usr/src/redmine/config/database.yml,readonly \
     bundle config set --local without 'development test' && \
     bundle install --deployment
+${post_build_snippet:+
+${post_build_snippet}
+}
 ${generate_id:+
 LABEL io.github.futuremine-tech.rdc.generate-id="${generate_id}"
 }
@@ -148,6 +165,9 @@ RUN --mount=type=bind,source=plugins,target=/usr/src/redmine/plugins \
   --mount=type=bind,source=config/database.yml,target=/usr/src/redmine/config/database.yml,readonly \
     bundle config set --local without 'development test' && \
     bundle install
+${post_build_snippet:+
+${post_build_snippet}
+}
 ${generate_id:+
 LABEL io.github.futuremine-tech.rdc.generate-id="${generate_id}"
 }

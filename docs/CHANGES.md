@@ -4,6 +4,20 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.9.8f] - 2026-12-19
+
+### Added
+
+- `generate` now also inserts the contents of an optional `post_build.d/` directory in the workspace root into the generated Dockerfile, right after `bundle install` and before asset precompilation, for steps that need the installed gems (e.g. a Rails generator task that a plugin requires). See [Subcommand Reference](../docs/REFERENCE.md#generate--generate-docker-configuration).
+
+### Changed
+
+- **Incompatible change**: the custom build step files `pre_build.dockerfile` and `pre_build.deployment.dockerfile` are replaced by the drop-in directory `pre_build.d/`. Every regular file directly inside it is inserted right after the `FROM` line, concatenated in ascending file-name order, so you can keep one file per plugin or purpose. Files whose names start with `.` or end with `.bak`, and subdirectories, are ignored. The old files are no longer read and there is no automatic migration: if you use them, move their contents into a file under `pre_build.d/` (e.g. `pre_build.d/10-internal-ca`). `pre_build.d/` and `post_build.d/` apply to normal and `--deployment` builds alike, so content that was only in `pre_build.dockerfile` is now also built into deployment images; remove such files from the directory before a deployment build if that is not what you want.
+
+### Fixed
+
+- `add-plugin --force` now re-clones a plugin even when the specified URL and ref match the recorded ones. Previously it exited with "Nothing to do" in this case, so a plugin added without `--ref` could not be refreshed to the latest content, and a plugin added before version recording was introduced could not have its version recorded without removing and re-adding it. Without `--force`, the behavior is unchanged.
+
 ## [0.9.8e] - 2026-12-17
 
 ### Added

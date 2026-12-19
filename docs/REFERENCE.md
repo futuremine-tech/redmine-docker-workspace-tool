@@ -107,15 +107,38 @@ Re-running `generate` without `--deployment` reverts to the standard `bundle ins
 
 `generate` also always bind mounts `config/additional_environment.rb` into the container, alongside `configuration.yml` and `database.yml` — no option needed. This file is Redmine's official extension point for Rails initializer statements (see the comments in the generated `config/additional_environment.rb.example`, e.g. `config.active_job.queue_adapter = :inline`). If `config/additional_environment.rb` doesn't already exist, `generate` scaffolds it from the image's `additional_environment.rb.example` (all-comment, a safe no-op default); an existing file is never overwritten.
 
-**Custom build steps (`pre_build.dockerfile` / `pre_build.deployment.dockerfile`)**: if a file named `pre_build.dockerfile` exists in the workspace root, `generate` inserts its contents into the generated Dockerfile right after the `FROM` line, before any other build step — for a normal build (no `--deployment`). For a `--deployment` build, `generate` uses `pre_build.deployment.dockerfile` instead; the two files are independent and never merged (content in one is never applied to the other build type). Neither file is required — if absent, nothing is inserted and `generate`'s output is unchanged. `generate` never generates or scaffolds either file's contents; create it yourself under the workspace root. This is intended for build steps your Dockerfile needs before `apt-get`/`bundle install` run — the most common case being trusting an additional CA certificate in environments with a TLS-inspecting proxy, where the container doesn't inherit the host's trust store:
+**Custom build steps (`pre_build.d/` / `post_build.d/`)**: `generate` inserts the contents of two optional drop-in directories in the workspace root into the generated Dockerfile. Both apply to normal and `--deployment` builds alike.
+
+| Directory | Inserted at | Typical use |
+| --- | --- | --- |
+| `pre_build.d/` | right after the `FROM` line, before any other build step | trusting an additional CA certificate; installing build packages that native-extension gems need |
+| `post_build.d/` | right after `bundle install`, before asset precompilation | steps that need the installed gems (e.g. a Rails generator task that a plugin requires) |
+
+Every regular file directly inside the directory is inserted, concatenated in ascending file-name order (byte order), so you can keep one file per plugin or purpose — e.g. `10-internal-ca`, `20-redmine_dmsf` — and remove a file when it is no longer needed. Files whose names start with `.` or end with `.bak`, and subdirectories (with their contents), are ignored. Neither directory is required — if absent or empty, nothing is inserted and `generate`'s output is unchanged. `generate` never creates the directories or generates their contents; create them yourself under the workspace root. The files of the former single-file form (`pre_build.dockerfile` / `pre_build.deployment.dockerfile`) are no longer read; move their contents into `pre_build.d/`.
+
+Because the same directories are applied to `--deployment` builds, anything in them (such as a CA certificate meant only for an internal proxy) is also built into deployment images — remove such files from the directory before a deployment build if that is not what you want.
+
+The most common case for `pre_build.d/` is trusting an additional CA certificate in environments with a TLS-inspecting proxy, where the container doesn't inherit the host's trust store:
 
 ```dockerfile
-# pre_build.dockerfile
+# pre_build.d/10-internal-ca
 COPY internal-ca.crt /usr/local/share/ca-certificates/internal-ca.crt
 RUN update-ca-certificates
 ```
 
-After inserting the snippet, `generate` validates the resulting Dockerfile's syntax with `docker buildx build --check`, before `docker compose build` runs — so a broken snippet is caught at `generate` time with a clear error, not a confusing mid-build failure. This check requires **Docker Buildx 0.15.0 or later** (the `--check` flag doesn't exist in earlier versions). If your installed Buildx is older, `generate` detects this, skips the check with a warning, and continues normally — `generate` itself never fails just because `--check` is unavailable. To check your version and, if needed, upgrade:
+Notes on what the inserted steps can use:
+
+- `pre_build.d/` steps run as the base image's default user. If you need `root` (e.g. for `apt-get`), write `USER root` yourself and switch back afterwards.
+- `post_build.d/` steps run as `USER redmine`.
+- `plugins/` and `config/database.yml` are only bind mounted for the generated build steps; they are not part of the image. If a `post_build.d/` step needs them, add your own `RUN --mount=type=bind,...` (as the generated `bundle install` step does).
+
+```dockerfile
+# post_build.d/10-example (adjust to what your plugin requires)
+RUN --mount=type=bind,source=config/database.yml,target=/usr/src/redmine/config/database.yml,readonly \
+    bin/rails active_storage:install
+```
+
+After inserting the snippets, `generate` validates the resulting Dockerfile's syntax with `docker buildx build --check`, before `docker compose build` runs — so a broken snippet is caught at `generate` time with a clear error, not a confusing mid-build failure. This check requires **Docker Buildx 0.15.0 or later** (the `--check` flag doesn't exist in earlier versions). If your installed Buildx is older, `generate` detects this, skips the check with a warning, and continues normally — `generate` itself never fails just because `--check` is unavailable. To check your version and, if needed, upgrade:
 
 ```bash
 docker buildx version
@@ -267,9 +290,9 @@ redmine-docker-workspace add-plugin URL [--ref REF] [--name NAME] [--force]
 | `URL` | Git repository URL of the plugin (required) |
 | `--ref REF` | Tag or branch (default: repository default branch) |
 | `--name NAME` | Installation directory name (default: basename of URL) |
-| `--force` | Force re-clone over an existing directory |
+| `--force` | Force re-clone over an existing directory, even when the recorded URL and ref match the specified ones |
 
-When a plugin is cloned, the version actually cloned is recorded alongside the origin URL/ref: the tag name if a tag points exactly at the cloned commit, otherwise the short commit hash. It is shown by `status` and `info` as `[version: ...]` and is determined locally, without extra network access. Plugins added before this feature, plugins brought under management from an existing directory without `--force`, and `[manual]` plugins have no recorded version; re-run `add-plugin --force` to record one.
+When a plugin is cloned, the version actually cloned is recorded alongside the origin URL/ref: the tag name if a tag points exactly at the cloned commit, otherwise the short commit hash. It is shown by `status` and `info` as `[version: ...]` and is determined locally, without extra network access. Plugins added before this feature, plugins brought under management from an existing directory without `--force`, and `[manual]` plugins have no recorded version; re-run `add-plugin --force` (with the same URL and ref is fine) to re-clone the plugin and record one. The same re-run also refreshes a plugin added without `--ref` to the latest content of the repository's default branch.
 ---
 
 ## `remove-plugin` — Remove Plugin
