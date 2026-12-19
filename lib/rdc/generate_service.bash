@@ -109,6 +109,48 @@ _generate_service_find_free_port() {
   done
 }
 
+# generate_service_resolve_image_context()
+# .rdc_state（RDC_STATE_*）から Dockerfile の描画に使う product と tag を確定する
+# generate と regenerate が同じ規則でベースイメージを決めるための共有処理
+# args: なし（state_store_load 済みであること）
+# sets: RDC_RESOLVED_PRODUCT, RDC_RESOLVED_TAG
+# returns: 0 成功, 1 不正（explicit で image_ref 未設定、image_source が不正）
+generate_service_resolve_image_context() {
+  local image_ref="${RDC_STATE_image_ref:-}"
+  local image_source="${RDC_STATE_image_source:-}"
+  local product="${RDC_STATE_product:-redmine}"
+  local tag="${RDC_STATE_target_image_tag:-latest}"
+
+  # Backward compatibility: if image_source is missing, treat as preset.
+  if [[ -z "$image_source" ]]; then
+    image_source="preset"
+  fi
+
+  if [[ "$image_source" == "explicit" ]]; then
+    if [[ -z "$image_ref" ]]; then
+      logger_error "image_source=explicit requires image_ref in .rdc_state"
+      return 1
+    fi
+    # Override renderer input so Dockerfile uses explicit image directly.
+    product="explicit"
+    tag="$image_ref"
+  elif [[ "$image_source" == "preset" ]]; then
+    if [[ -z "$tag" ]]; then
+      tag="latest"
+    fi
+    if [[ -z "$product" ]]; then
+      product="redmine"
+    fi
+  else
+    logger_error "Invalid image_source value: $image_source"
+    return 1
+  fi
+
+  RDC_RESOLVED_PRODUCT="$product"
+  RDC_RESOLVED_TAG="$tag"
+  return 0
+}
+
 # generate_service_run()
 # generate サブコマンド全体を実行する
 # args: argv...
@@ -260,35 +302,9 @@ generate_service_run() {
   fi
 
   local mode="${RDC_STATE_mode:-}"
-  local image_ref="${RDC_STATE_image_ref:-}"
-  local image_source="${RDC_STATE_image_source:-}"
-  local product="${RDC_STATE_product:-redmine}"
-  local tag="${RDC_STATE_target_image_tag:-latest}"
-
-  # Backward compatibility: if image_source is missing, treat as preset.
-  if [[ -z "$image_source" ]]; then
-    image_source="preset"
-  fi
-
-  if [[ "$image_source" == "explicit" ]]; then
-    if [[ -z "$image_ref" ]]; then
-      logger_error "image_source=explicit requires image_ref in .rdc_state"
-      return 1
-    fi
-    # Override renderer input so Dockerfile uses explicit image directly.
-    product="explicit"
-    tag="$image_ref"
-  elif [[ "$image_source" == "preset" ]]; then
-    if [[ -z "$tag" ]]; then
-      tag="latest"
-    fi
-    if [[ -z "$product" ]]; then
-      product="redmine"
-    fi
-  else
-    logger_error "Invalid image_source value: $image_source"
-    return 1
-  fi
+  generate_service_resolve_image_context || return 1
+  local product="$RDC_RESOLVED_PRODUCT"
+  local tag="$RDC_RESOLVED_TAG"
 
   # Detect current generate status to determine if this is a re-generate
   local prev_gen="${RDC_STATE_generate_status:-pending}"

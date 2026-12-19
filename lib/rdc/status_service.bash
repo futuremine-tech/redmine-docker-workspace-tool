@@ -847,6 +847,40 @@ status_service_render_url_json() {
   printf '"url": "http://%s%s/"' "$bind" "$relative_url_root"
 }
 
+# status_service_render_plugins_json()
+# status_service_collect_plugins() の出力（標準入力）から plugins 配列のJSONを組み立てる
+# 要素は name・source（クローン元URL）・ref・version。追跡情報なし・未記録の値は null
+# 根拠要件: RDC-REQ-F1459, RDC-REQ-F1496, RDC-REQ-F1497, RDC-REQ-F1498
+# stdin: <plugin_name>\x1f<git_url>\x1f<ref>\x1f<version>（1行1プラグイン）
+# stdout: 配列そのもの（キー名は含まない）。プラグインが無い場合は []
+# returns: 0 always
+status_service_render_plugins_json() {
+  local plugins_json=""
+  local plugin_name git_url ref version plugin_entry
+  while IFS=$'\x1f' read -r plugin_name git_url ref version; do
+    [[ -z "$plugin_name" ]] && continue
+    local source_json="null" ref_json="null" version_json="null"
+    [[ -n "$git_url" ]] && source_json="\"$(status_service_json_escape "$git_url")\""
+    [[ -n "$ref" ]] && ref_json="\"$(status_service_json_escape "$ref")\""
+    # RDC-REQ-F1481, RDC-REQ-F1401: 値は " や \ を含み得る（gitのタグ名・ユーザー入力のref等）ため
+    # status_service_json_escape でエスケープして埋め込む
+    [[ -n "$version" ]] && version_json="\"$(status_service_json_escape "$version")\""
+    plugin_entry="    {\"name\": \"$(status_service_json_escape "$plugin_name")\", \"source\": ${source_json}, \"ref\": ${ref_json}, \"version\": ${version_json}}"
+    if [[ -z "$plugins_json" ]]; then
+      plugins_json="$plugin_entry"
+    else
+      plugins_json="${plugins_json},
+${plugin_entry}"
+    fi
+  done
+
+  if [[ -z "$plugins_json" ]]; then
+    echo "[]"
+  else
+    printf '[\n%s\n  ]\n' "$plugins_json"
+  fi
+}
+
 # status_service_render_json()
 # args: workspace_path
 # stdout: status --json の全体出力
@@ -862,7 +896,10 @@ status_service_render_json() {
   local next_action_json
   next_action_json=$(status_service_render_next_action_json "$workspace_path")
 
-  printf '{\n  %s,\n  %s,\n  %s\n}\n' "$steps_json" "$url_json" "$next_action_json"
+  local plugins_json
+  plugins_json=$(status_service_collect_plugins "$workspace_path" | status_service_render_plugins_json)
+
+  printf '{\n  %s,\n  "plugins": %s,\n  %s,\n  %s\n}\n' "$steps_json" "$plugins_json" "$url_json" "$next_action_json"
 }
 
 # status_service_render_error_json()

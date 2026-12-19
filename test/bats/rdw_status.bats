@@ -4,6 +4,8 @@
 # 根拠要件: RDC-REQ-F1001〜F1005, RDC-REQ-F1006, RDC-REQ-F1007, RDC-REQ-F0814, RDC-REQ-F0920〜F0923, RDC-REQ-F0950, RDC-REQ-F0951
 # RDC-REQ-F1412・F1463・F1464（status --json）、RDC-REQ-F0980〜F0981（テスト要件）
 # 設計: develop/docs/1A-DESIGN-F1465-auto-and-json-outputs.md 2節
+# RDC-REQ-F1496〜F1498（status --json の plugins 一覧）
+# 設計: develop/docs/1N-DESIGN-F1488-regenerate-and-status-json-plugins.md
 
 source test/helpers/rdw_helpers.sh
 
@@ -761,4 +763,128 @@ _f1480_state() {
   run rdw status
   [ "$status" -eq 0 ]
   echo "$output" | grep -q "^  manual_plugin  *\[manual\]$"
+}
+
+# ---- status --json: plugins 一覧 (RDC-REQ-F1496〜F1498) ----
+
+# RDC-REQ-F1496: steps・external とは独立したキー plugins を出力する
+@test "[RDC-REQ-F1496] status --json: steps・external とは独立したキー plugins を出力する" {
+  rdw_partial_state_until_generate "$WS"
+  mkdir -p "$WS/plugins/some_plugin"
+  cd "$WS"
+  RDC_MOCK_IMAGE_EXISTS=false run rdw status --json
+  [ "$status" -eq 0 ]
+  echo "$output" | python3 -c "
+import json, sys
+d = json.load(sys.stdin)
+assert 'plugins' in d
+assert 'plugins' not in d['steps'] and 'plugins' not in d['external']
+assert [p['name'] for p in d['plugins']] == ['some_plugin']
+"
+}
+
+# RDC-REQ-F1496: plugins/ が無い・空のとき plugins は空配列で、JSONとして妥当
+@test "[RDC-REQ-F1496] status --json: plugins/ が無い・空のとき plugins は空配列になる" {
+  rdw_partial_state_until_generate "$WS"
+  cd "$WS"
+  RDC_MOCK_IMAGE_EXISTS=false run rdw status --json
+  [ "$status" -eq 0 ]
+  echo "$output" | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['plugins'] == []"
+  rmdir "$WS/plugins"
+  RDC_MOCK_IMAGE_EXISTS=false run rdw status --json
+  [ "$status" -eq 0 ]
+  echo "$output" | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['plugins'] == []"
+}
+
+# RDC-REQ-F1496: エラーJSON（未初期化）には plugins を含めない（既存出力の回帰確認）
+@test "[RDC-REQ-F1496] status --json: 未初期化のエラーJSONには plugins を含めない" {
+  cd "$WS"
+  run rdw status --json
+  [ "$status" -ne 0 ]
+  echo "$output" | python3 -c "import json,sys; d=json.load(sys.stdin); assert 'error' in d; assert 'plugins' not in d"
+}
+
+# RDC-REQ-F1496: 既存の steps・external・url・next_action の出力が変わらない（回帰確認）
+@test "[RDC-REQ-F1496] status --json: 既存の steps・external・url・next_action が変わらない" {
+  rdw_partial_state_until_generate "$WS"
+  echo "redmine_bind=127.0.0.1:38080" >> "$WS/.rdc_state"
+  cd "$WS"
+  RDC_MOCK_IMAGE_EXISTS=false run rdw status --json
+  [ "$status" -eq 0 ]
+  echo "$output" | python3 -c "
+import json, sys
+d = json.load(sys.stdin)
+assert d['steps']['generate'] == 'done'
+assert d['steps']['prepare-db'] == 'pending'
+assert set(d['external']) == {'compose_build', 'compose_up', 'compose_runtime'}
+assert d['url'] == 'http://127.0.0.1:38080/'
+assert len(d['next_action']['lines']) > 0
+assert list(d.keys()).index('plugins') < list(d.keys()).index('url')
+"
+}
+
+# RDC-REQ-F1497: 追跡情報のあるプラグインは name・source・ref・version を出力する
+@test "[RDC-REQ-F1497] status --json: 追跡情報のあるプラグインは name・source・ref・version を出力する" {
+  rdw_partial_state_until_generate "$WS"
+  mkdir -p "$WS/plugins/tracked_plugin" "$WS/.rdc_plugins"
+  printf 'git_url=https://example.com/tracked_plugin.git\nref=v1.0.0\nversion=1.2.3\n' \
+    > "$WS/.rdc_plugins/tracked_plugin"
+  cd "$WS"
+  RDC_MOCK_IMAGE_EXISTS=false run rdw status --json
+  [ "$status" -eq 0 ]
+  echo "$output" | python3 -c "
+import json, sys
+d = json.load(sys.stdin)
+p = {x['name']: x for x in d['plugins']}['tracked_plugin']
+assert p['source'] == 'https://example.com/tracked_plugin.git'
+assert p['ref'] == 'v1.0.0'
+assert p['version'] == '1.2.3'
+"
+}
+
+# RDC-REQ-F1497: 追跡情報の無いプラグインは source・ref・version が null で出力され区別できる
+@test "[RDC-REQ-F1497] status --json: 追跡情報の無いプラグインは source・ref・version が null になる" {
+  rdw_partial_state_until_generate "$WS"
+  mkdir -p "$WS/plugins/manual_plugin"
+  touch "$WS/plugins/manual_plugin/init.rb"
+  cd "$WS"
+  RDC_MOCK_IMAGE_EXISTS=false run rdw status --json
+  [ "$status" -eq 0 ]
+  echo "$output" | python3 -c "
+import json, sys
+d = json.load(sys.stdin)
+p = {x['name']: x for x in d['plugins']}['manual_plugin']
+assert p['source'] is None and p['ref'] is None and p['version'] is None
+"
+}
+
+# RDC-REQ-F1497: URL・ref に " や \ を含んでも有効なJSONになり、値が元に復元される
+@test "[RDC-REQ-F1497] status --json: URL・ref に \" や \\ を含んでも有効なJSONになる" {
+  rdw_partial_state_until_generate "$WS"
+  mkdir -p "$WS/plugins/esc_plugin" "$WS/.rdc_plugins"
+  printf 'git_url=https://example.com/a"b.git\nref=feat\\x"y\n' > "$WS/.rdc_plugins/esc_plugin"
+  cd "$WS"
+  RDC_MOCK_IMAGE_EXISTS=false run rdw status --json
+  [ "$status" -eq 0 ]
+  echo "$output" | python3 -c "
+import json, sys
+d = json.load(sys.stdin)
+p = {x['name']: x for x in d['plugins']}['esc_plugin']
+assert p['source'] == 'https://example.com/a\"b.git', p['source']
+assert p['ref'] == 'feat\\\\x\"y', p['ref']
+"
+}
+
+# RDC-REQ-F1498: プラグインの追加・削除で一覧への出現有無が切り替わる
+@test "[RDC-REQ-F1498] status --json: プラグインの追加・削除で一覧への出現有無が切り替わる" {
+  rdw_partial_state_until_generate "$WS"
+  cd "$WS"
+  RDC_MOCK_IMAGE_EXISTS=false run rdw status --json
+  echo "$output" | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['plugins'] == []"
+  mkdir -p "$WS/plugins/added_plugin"
+  RDC_MOCK_IMAGE_EXISTS=false run rdw status --json
+  echo "$output" | python3 -c "import json,sys; d=json.load(sys.stdin); assert [p['name'] for p in d['plugins']] == ['added_plugin']"
+  rm -rf "$WS/plugins/added_plugin"
+  RDC_MOCK_IMAGE_EXISTS=false run rdw status --json
+  echo "$output" | python3 -c "import json,sys; d=json.load(sys.stdin); assert d['plugins'] == []"
 }

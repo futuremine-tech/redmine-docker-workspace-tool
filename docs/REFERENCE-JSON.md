@@ -93,6 +93,10 @@ Same content as the human-readable `status` output — pipeline step completion 
     "compose_up": "pending",
     "compose_runtime": "stopped"
   },
+  "plugins": [
+    {"name": "redmine_agile", "source": "https://github.com/example/redmine_agile.git", "ref": "v1.6.0", "version": "v1.6.0"},
+    {"name": "legacy_plugin", "source": null, "ref": null, "version": null}
+  ],
   "url": "http://127.0.0.1:38081/redmine-auto/",
   "next_action": {
     "lines": [
@@ -106,6 +110,8 @@ Same content as the human-readable `status` output — pipeline step completion 
 ```
 
 `steps` mirrors `info`'s step names. `external` reports the three manual Docker Compose steps this tool doesn't run for you (`compose_build`, `compose_up`, `compose_runtime`), matching the "External (reference)" section of the human-readable output — values can include `unknown (Docker daemon unreachable)`. `next_action.lines` is the same guidance text `status` prints, delivered as an array of lines rather than structured fields — this text isn't guaranteed to stay stable and is intended for display, not parsing; poll `steps`/`external` to track progress programmatically.
+
+`plugins` is the list of plugins found under `plugins/`, in the same format as `plugins` in [`info --json`](#info---json--workspace-snapshot): tracked plugins have `source`/`ref`/`version` populated (`null` if not recorded), untracked manually-placed plugins have all three as `null`, and it is an empty array if none are installed. It is independent of `steps` and does not depend on the pipeline state; a plugin is either in the list or not (no in-progress state such as "being cloned" is reported), so after `add-plugin`/`remove-plugin` returns you can check whether the plugin appears.
 
 `url` is the Redmine access URL constructed from `redmine_bind`/`relative_url_root`, once `generate` has completed — it's `null` before that. This field reflects *where Redmine would be served*, independent of whether it's actually reachable right now (check `external.compose_runtime` for that). Note that all pipeline steps showing `"done"` — including `check` — does **not** by itself mean Redmine is currently running: `check` records that verification succeeded at some point in the past, and nothing resets it if you later run `docker compose down`. `next_action` accounts for this: even with every step `done`, if `compose_runtime` isn't `running`, `next_action` still prompts `docker compose up -d` rather than declaring completion.
 

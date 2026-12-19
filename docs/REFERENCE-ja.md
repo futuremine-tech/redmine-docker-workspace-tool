@@ -15,7 +15,7 @@ redmine-docker-workspace [--force] [--verbose] <subcommand> [...]
 
 大半のサブコマンド（`dbdump`・`prepare-db`・`migrate`・`export-gemfile-lock`・`status`・`auto`）はDockerデーモンが起動していることを前提とし、疎通できない場合は即座にエラー終了します（`init`・`check`・`add-plugin`はDockerを使わないため対象外）。`clean`・`remove-plugin`は削除処理自体はDocker非依存ですが、Redmineが起動中でないかを確認できないため、詳細は各コマンドの節を参照してください。`info`もDockerを前提とせず、コンテナ稼働状態の取得のみベストエフォートで試み、疎通不可時は「不明」として扱います（詳細は該当節を参照）。
 
-`auto`が対象ワークスペースへ実行中の間は、`init`・`generate`・`prepare-db`・`migrate`・`check`はいずれもその同一ワークスペースへの実行を拒否します（別のワークスペースには影響しません）。詳細は[`auto`](#auto--ワンコマンドで新規ワークスペースを構築)を参照してください。
+`auto`が対象ワークスペースへ実行中の間は、`init`・`generate`・`regenerate`・`prepare-db`・`migrate`・`check`はいずれもその同一ワークスペースへの実行を拒否します（別のワークスペースには影響しません）。詳細は[`auto`](#auto--ワンコマンドで新規ワークスペースを構築)を参照してください。
 
 `info`・`status`・`init --list`/`--list-all`の`--json`出力については、[機械可読リファレンス](REFERENCE-JSON-ja.md)を参照してください。
 
@@ -124,6 +124,8 @@ Dockerfile、docker-compose.yml、.env などを生成します。
 
 ディレクトリ直下の通常ファイルがすべて、ファイル名の昇順（バイト順）に結合されて挿入されます。プラグインや目的ごとにファイルを分け（例: `10-internal-ca`・`20-redmine_dmsf`）、不要になったファイルだけを削除する運用ができます。名前が `.` で始まるファイル、`.bak` で終わるファイル、サブディレクトリ（中身を含む）は無視されます。どちらのディレクトリも必須ではなく、存在しない・空の場合は何も挿入されず `generate` の出力は変わりません。`generate` はディレクトリの作成も内容の生成もしません — ワークスペースルートに自分で作成してください。従来の単一ファイル形式（`pre_build.dockerfile` / `pre_build.deployment.dockerfile`）は読み込まれなくなったため、内容を `pre_build.d/` へ移してください。
 
+これらのディレクトリの変更を、`generate` を再実行せずに生成済みのワークスペースへ反映するには、[`regenerate`](#regenerate--dockerfile-のみ再生成) を使います。
+
 同じディレクトリが `--deployment` build にも適用されるため、その中身（社内プロキシ専用のCA証明書等）はdeployment用のイメージにも組み込まれます。意図しない場合は、deployment buildの前に該当ファイルをディレクトリから取り除いてください。
 
 `pre_build.d/` の最も典型的な用途は、SSL/TLSインスペクションを行うプロキシ環境でのCA証明書の追加信頼です（コンテナはホストの信頼ストアを継承しないため）:
@@ -174,6 +176,29 @@ docker buildx version
 **テーマのアセットプリコンパイル（Redmine 6.x 以降）**: Redmine 6.x 以降ではテーマ CSS がアセットパイプライン経由で配信されるため、`assets:precompile` が必要です。`generate` が生成する Dockerfile は、テーマパスが `/usr/src/redmine/public/themes` 配下でない場合（= 6.x 系）に `docker compose build` 時に自動で `assets:precompile` を実行します。`SECRET_KEY_BASE` は `.env` の値を Docker build secret 経由で参照し、イメージレイヤーには残りません。`workspace/themes/` にテーマを配置後、`docker compose build && docker compose up -d` を実行してください。Redmine 5.x 系（テーマが `public/themes/` 配下）では `assets:precompile` は実行されません。
 
 **バージョン・ベースイメージの検出**: `generate` は、pullしたベースイメージ内部から実際のRedmine/RedMicaバージョンを検出し、ベースイメージのdigestとともに`.rdc_state`へ記録します。これは目標イメージタグが`latest`のような可変タグの場合に重要で、[`info`](#info--ワークスペース情報表示)は指定したタグ文字列そのものではなく、実際にpullされたバージョンを報告します。ベースイメージのdigestは`generate`実行時点のスナップショットであり、その後`docker compose build`（プラグイン・gem等を組み込む）を実行しても更新されません。したがってこの値は「ワークスペースがどのベースイメージから作られたか」を識別するものであり、ビルド後の実体そのものを指すものではありません（ローカルbuildで生成されるイメージのdigestは、プラグイン構成が同一でもbuildのたびに変わり再現性がないため追跡対象にしていません）。
+
+---
+
+## `regenerate` — Dockerfile のみ再生成
+
+```
+redmine-docker-workspace regenerate
+```
+
+| オプション | 説明 |
+|-----------|------|
+| `-v`, `--verbose` | 詳細出力 |
+
+直前の `generate` で保存された設定（`--bind-port`・`--relative-url-root`・`--extra-config-mount`・`--deployment`・`--log-stdout` 等）を変更せず、`Dockerfile` のみを再生成します。[`pre_build.d/` / `post_build.d/`](#generate--docker-設定生成) の変更を、生成済みのワークスペースへ反映したいときに使います。
+
+この目的で `generate` を再実行すると、ホスト公開ポートの再探索、`--deployment`・`--log-stdout` の既定値へのリセット（再指定しない場合）、`migrate`/`check` ステップの未完了化、確認プロンプト（非対話環境では `--force` が無いと失敗）といった副作用があります。`regenerate` にはこれらの副作用がありません。
+
+- 書き込むのは `Dockerfile` のみです。`docker-compose.yml`・`.env`・`config/`・`themes/`・`files/`・`plugins/` には触れず、`.rdc_state` に記録された `migrate`/`check` の状態も保たれます。
+- 確認プロンプトは出ず、`--force` も不要です。非対話環境でも同じように実行できます。
+- 生成した Dockerfile は `generate` と同様に構文検証されます（`docker buildx build --check`。Buildx 0.15.0 以降。それ未満では警告を表示して検証をスキップ）。検証に失敗した場合、`regenerate` は失敗終了し、既存の `Dockerfile` は元のまま残ります。
+- 事前に `generate` が完了している必要があります。完了していない場合は失敗終了し、`generate` の実行を案内します。`--deployment` で生成した場合は、ワークスペースルートの `Gemfile.lock` が残っている必要があります。
+
+`regenerate` は新しい生成時刻を `.rdc_state`（`generate_completed_at`）へ記録し、Dockerfile にも埋め込むため、ビルド済みのイメージは古いものとして扱われます。`status` は `migrate`/`check` を未完了として表示し、`docker compose build` を案内します。`regenerate` の後は `docker compose build` を実行し、通常どおり `migrate` → `docker compose up -d` → `check` と進めてください。
 
 ---
 

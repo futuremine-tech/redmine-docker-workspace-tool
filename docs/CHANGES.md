@@ -4,6 +4,13 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.9.8g] - 2026-12-20
+
+### Added
+
+- New `regenerate` subcommand. It regenerates only the `Dockerfile`, keeping the settings saved by the last `generate` (`--bind-port`, `--relative-url-root`, `--extra-config-mount`, `--deployment`, `--log-stdout`, etc.), so changes in `pre_build.d/` / `post_build.d/` can be applied without re-running `generate`. Unlike re-running `generate`, it doesn't re-detect the port, reset `--deployment`/`--log-stdout`, reset the `migrate`/`check` steps, or ask for confirmation, and it doesn't touch any generated file other than `Dockerfile`. See [Subcommand Reference](../docs/REFERENCE.md#regenerate--regenerate-the-dockerfile-only).
+- `status --json` now has a `plugins` field listing the plugins under `plugins/`, in the same format as `plugins` in `info --json` (`name`, `source`, `ref`, `version`; `null` for untracked plugins). See [Machine-Readable Reference](../docs/REFERENCE-JSON.md).
+
 ## [0.9.8f] - 2026-12-19
 
 ### Added

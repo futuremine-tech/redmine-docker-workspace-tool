@@ -346,34 +346,9 @@ info_service_render_json() {
     db_runtime_json="      \"state\": \"$(status_service_json_escape "$INFO_DB_RUNTIME_STATE")\""
   fi
 
-  # RDC-REQ-F1459: プラグイン一覧をJSON配列として組み立てる（追跡情報なしはsource/refともにnull）
-  local plugins_json=""
-  local plugin_name git_url ref version plugin_entry
-  while IFS=$'\x1f' read -r plugin_name git_url ref version; do
-    [[ -z "$plugin_name" ]] && continue
-    local source_json="null" ref_json="null" version_json="null"
-    [[ -n "$git_url" ]] && source_json="\"$(status_service_json_escape "$git_url")\""
-    [[ -n "$ref" ]] && ref_json="\"$(status_service_json_escape "$ref")\""
-    # RDC-REQ-F1481, RDC-REQ-F1401: 値は " や \ を含み得る（gitのタグ名・ユーザー入力のref等）ため
-    # status_service_json_escape でエスケープして埋め込む
-    [[ -n "$version" ]] && version_json="\"$(status_service_json_escape "$version")\""
-    plugin_entry="    {\"name\": \"$(status_service_json_escape "$plugin_name")\", \"source\": ${source_json}, \"ref\": ${ref_json}, \"version\": ${version_json}}"
-    if [[ -z "$plugins_json" ]]; then
-      plugins_json="$plugin_entry"
-    else
-      plugins_json="${plugins_json},
-${plugin_entry}"
-    fi
-  done <<< "$INFO_PLUGINS"
-
+  # RDC-REQ-F1459: プラグイン一覧をJSON配列として組み立てる（status --json と共通。追跡情報なしはsource/refともにnull）
   local plugins_array
-  if [[ -z "$plugins_json" ]]; then
-    plugins_array="[]"
-  else
-    plugins_array="[
-${plugins_json}
-  ]"
-  fi
+  plugins_array=$(status_service_render_plugins_json <<< "$INFO_PLUGINS")
 
   local db_connection_json=""
   if [[ "$INFO_DB_CONNECTION_AVAILABLE" == "true" ]]; then

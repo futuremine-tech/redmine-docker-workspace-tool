@@ -4,6 +4,13 @@
 
 形式は[Keep a Changelog](https://keepachangelog.com/en/1.1.0/)に準拠しています。
 
+## [0.9.8g] - 2026-12-20
+
+### 追加
+
+- `regenerate`サブコマンドを新設しました。直前の`generate`で保存された設定（`--bind-port`・`--relative-url-root`・`--extra-config-mount`・`--deployment`・`--log-stdout`等）を変更せず、`Dockerfile`のみを再生成します。`pre_build.d/`・`post_build.d/`の変更を、`generate`を再実行せずに反映できます。`generate`の再実行と異なり、ポートの再探索、`--deployment`・`--log-stdout`のリセット、`migrate`/`check`ステップの未完了化、確認プロンプトがなく、`Dockerfile`以外の生成物には触れません。詳細は[サブコマンドリファレンス](../docs/REFERENCE-ja.md#regenerate--dockerfile-のみ再生成)を参照してください。
+- `status --json`に、`plugins/`配下のプラグイン一覧を示す`plugins`フィールドを追加しました。形式は`info --json`の`plugins`と同じです（`name`・`source`・`ref`・`version`。追跡情報のないプラグインは`null`）。詳細は[機械可読リファレンス](../docs/REFERENCE-JSON-ja.md)を参照してください。
+
 ## [0.9.8f] - 2026-12-19
 
 ### 追加

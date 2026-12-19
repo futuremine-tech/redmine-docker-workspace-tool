@@ -93,6 +93,10 @@ redmine-docker-workspace status --json
     "compose_up": "pending",
     "compose_runtime": "stopped"
   },
+  "plugins": [
+    {"name": "redmine_agile", "source": "https://github.com/example/redmine_agile.git", "ref": "v1.6.0", "version": "v1.6.0"},
+    {"name": "legacy_plugin", "source": null, "ref": null, "version": null}
+  ],
   "url": "http://127.0.0.1:38081/redmine-auto/",
   "next_action": {
     "lines": [
@@ -106,6 +110,8 @@ redmine-docker-workspace status --json
 ```
 
 `steps`は`info`と同じステップ名です。`external`は、このツールが自動実行しない3つの手動Docker Composeステップ（`compose_build`・`compose_up`・`compose_runtime`）を、人間可読出力の「External (reference)」節と同じ内容で報告します（`unknown (Docker daemon unreachable)`等の値も含みうる）。`next_action.lines`は`status`が表示する案内文をそのまま行配列にしたもので、文言の安定性は保証されない表示用の情報です。プログラムから進捗を追う場合は`steps`/`external`をポーリングしてください。
+
+`plugins`は`plugins/`配下のプラグイン一覧で、[`info --json`](#info---json--ワークスペースのスナップショット)の`plugins`と同じ形式です。追跡情報のあるプラグインは`source`/`ref`/`version`が入り（未記録なら`null`）、追跡情報のない手動配置のプラグインは3つとも`null`、未導入なら空配列です。`steps`とは独立しており、パイプラインの状態に依存しません。各プラグインは一覧にあるかないかの2値で、「クローン中」のような途中状態は報告しません。`add-plugin`/`remove-plugin`の完了後に、対象プラグインが一覧に現れるか（消えるか）で確認できます。
 
 `url`は`redmine_bind`/`relative_url_root`から組み立てたRedmineアクセスURLで、`generate`完了後に設定されます（未完了時は`null`）。このフィールドは「Redmineが提供されるべきURL」を表すもので、現在実際にアクセス可能かどうか（`external.compose_runtime`で確認）とは独立しています。全ステップが`"done"`（`check`含む）であっても、それだけでは**現在Redmineが起動中であることを意味しません**— `check`は過去のある時点で検証に成功したという記録であり、その後`docker compose down`しても`check`の完了状態はリセットされません。`next_action`はこれを踏まえており、全ステップ完了済みでも`compose_runtime`が`running`でなければ、完了とは案内せず`docker compose up -d`を案内します。
 
