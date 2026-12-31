@@ -613,3 +613,14 @@ assert 'redmica/redmica:2.7.0' in repos['redmica/redmica']['images']
   run rdw init --base-image futuremine/redmica:4.1.1 --target "$WS"
   [ "$status" -eq 0 ]
 }
+
+# RDC-REQ-F1501: init の既存ワークスペース入力モードは、元ワークスペースの postgres_image_tag を引き継がない
+@test "[RDC-REQ-F1501] init workspace: 元ワークスペースの postgres_image_tag を新ワークスペースへ引き継がない" {
+  src_ws=$(rdw_make_workspace)
+  cp test/fixtures/workspace/source_state_ok.env "$src_ws/.rdc_state"
+  echo "postgres_image_tag=postgres:14-alpine" >> "$src_ws/.rdc_state"
+  run rdw init --mode workspace --source "$src_ws" --target "$WS"
+  [ "$status" -eq 0 ]
+  ! grep -q "^postgres_image_tag=" "$WS/.rdc_state"
+  rm -rf "$src_ws"
+}

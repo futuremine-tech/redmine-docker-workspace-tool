@@ -268,10 +268,13 @@ prepare_db_service_reset_db_volume() {
 
 # prepare_db_service_restore_dump()
 # dump を DB へリストアする
-# args: dump_path, workspace_path
+# args: dump_path, workspace_path, [caller]（呼び出し元のサブコマンド名。既定 prepare-db）
+#   バージョン不一致の案内は、caller が prepare-db のときだけ upgrade-db を案内する
+#   （upgrade-db からの呼び出しでは、upgrade-db が復旧方法を別に案内する）
 prepare_db_service_restore_dump() {
   local dump_path="${1:?dump_path required}"
   local workspace_path="${2:?workspace_path required}"
+  local caller="${3:-prepare-db}"
   local compose_dir="$workspace_path"
 
   if [[ "${RDC_ALLOW_MOCK:-}" == "1" ]]; then
@@ -328,9 +331,11 @@ prepare_db_service_restore_dump() {
           echo "  Dump format version: ${dump_ver:-unknown}" >&2
           echo "  pg_restore version in container: ${docker_pg_ver}" >&2
           echo "  The dump was created with a newer PostgreSQL than the Docker container." >&2
-          echo "  Solution: Change the db service image in docker-compose.yml to a newer" >&2
-          echo "    PostgreSQL version and re-run generate + prepare-db, OR" >&2
-          echo "    dump the source DB using pg_dump from the same PG version as the container." >&2
+          if [[ "$caller" == "prepare-db" ]]; then
+            echo "  Solution: move the DB image to a newer PostgreSQL version, then run prepare-db again:" >&2
+            echo "    redmine-docker-workspace upgrade-db --postgres-tag <TAG>" >&2
+            echo "    (choose a major version at least as new as the one that created the dump)" >&2
+          fi
         fi
       fi
     fi
@@ -540,13 +545,17 @@ prepare_db_service_ensure_preconditions() {
 
 # prepare_db_service_ensure_redmine_not_running()
 # Redmine コンテナが実行中ではないことを確認する
-# args: workspace_path
+# args: workspace_path, [subcommand]（失敗時に再実行を案内するサブコマンド名。既定 prepare-db）
 prepare_db_service_ensure_redmine_not_running() {
   local workspace_path="${1:?workspace_path required}"
+  local subcommand="${2:-prepare-db}"
   local compose_dir="$workspace_path"
 
   if [[ "${RDC_MOCK_REDMINE_RUNNING:-}" == "true" ]]; then
     logger_error "Redmine container is running. Run 'docker compose down' in $compose_dir first."
+    echo "ERROR: Redmine container must be stopped:" >&2
+    echo "  docker compose down" >&2
+    echo "Then retry '${subcommand}'." >&2
     return 1
   fi
   if [[ "${RDC_MOCK_REDMINE_RUNNING:-}" == "false" ]]; then
@@ -578,7 +587,7 @@ prepare_db_service_ensure_redmine_not_running() {
       echo "ERROR: Redmine container must be stopped:" >&2
       echo "  docker compose down" >&2
     fi
-    echo "Then retry 'prepare-db'." >&2
+    echo "Then retry '${subcommand}'." >&2
     return 1
   fi
   return 0

@@ -34,6 +34,7 @@ source "$_RDC_LIB_DIR/dbdump_service.bash"
 source "$_RDC_LIB_DIR/generate_service.bash"
 source "$_RDC_LIB_DIR/regenerate_service.bash"
 source "$_RDC_LIB_DIR/prepare_db_service.bash"
+source "$_RDC_LIB_DIR/upgrade_db_service.bash"
 source "$_RDC_LIB_DIR/migrate_service.bash"
 source "$_RDC_LIB_DIR/check_service.bash"
 source "$_RDC_LIB_DIR/clean_service.bash"
@@ -66,6 +67,7 @@ rdw_dispatch() {
     generate) generate_service_run "$@" ;;
     regenerate) regenerate_service_run "$@" ;;
     prepare-db) prepare_db_service_run "$@" ;;
+    upgrade-db) upgrade_db_service_run "$@" ;;
     migrate)  migrate_service_run "$@" ;;
     check)    check_service_run "$@" ;;
     clean)         clean_service_run "$@" ;;
@@ -78,7 +80,7 @@ rdw_dispatch() {
     *)
       echo "Unknown subcommand: $command" >&2
       echo "Usage: redmine-docker-workspace <subcommand> [options]" >&2
-      echo "Subcommands: init, dbdump, generate, regenerate, prepare-db, migrate, check, clean, status, info, remove-plugin, add-plugin, export-gemfile-lock, auto" >&2
+      echo "Subcommands: init, dbdump, generate, regenerate, prepare-db, upgrade-db, migrate, check, clean, status, info, remove-plugin, add-plugin, export-gemfile-lock, auto" >&2
       return 1
       ;;
   esac
@@ -111,6 +113,7 @@ rdw_main() {
           echo "  generate  Generate Docker Compose files"
           echo "  regenerate  Regenerate only the Dockerfile, keeping the saved generate settings"
           echo "  prepare-db  Prepare database (--import-from/--fresh-db/--skip)"
+          echo "  upgrade-db  Upgrade the PostgreSQL image of the workspace DB (dumps and restores the data)"
           echo "  migrate   Run Redmine migrations"
           echo "  check     Verify running Redmine"
           echo "  clean     Remove generated files and reset state"

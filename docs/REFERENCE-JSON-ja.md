@@ -24,6 +24,7 @@ redmine-docker-workspace info --json
   "base_image_tag": "futuremine/redmine:6.0.3",
   "redmine_version": "6.0.3",
   "ruby_version": "4.0.10",
+  "postgres_image_tag": "postgres:17-alpine",
   "image": "futuremine/redmine:6.0.3",
   "redmine_bind": "127.0.0.1:38080",
   "relative_url_root": "",
@@ -59,7 +60,7 @@ redmine-docker-workspace info --json
 }
 ```
 
-`base_image_tag`は実際に使用しているベースイメージの完全な参照です（例: `futuremine/redmine:7.0.0`。`--base-image`でexplicit指定した場合はその指定値そのもの）。ワークスペースをどの入力モードで作成したかに関わらず同じ意味を持ちます。`redmine_version`は実際に検出されたRedmine/RedMicaバージョンです（[バージョン・ベースイメージの検出](REFERENCE-ja.md#generate--docker-設定生成)参照）。`ruby_version`は`generate`時にベースイメージから検出したRubyバージョンで、取得できない場合は`unknown`になります。`plugins`は`plugins/`配下の導入済みプラグイン一覧です。追跡情報（`.rdc_plugins`の取得元URL・ref）がある場合は`source`/`ref`にその値が入り、手動配置で追跡情報が無いプラグインは両方とも`null`になります（未導入時は空配列）。`verification`は`check`未実行時`{"status": "not_completed"}`のみになります。`runtime.state`は`running`・`stopped`・`unknown`（Docker疎通不可）のいずれかで、`started_at`は`state`が`running`のときのみ含まれます。`runtime.db`はDBサービスコンテナの状態で、redmineコンテナ（`runtime.state`）とは独立に判定されます。`db_connection`は`host`/`port`/`published_port`のみを含みます（`database`/`username`/`password`は、ポート公開時に総当たり攻撃の手がかりを与えるため意図的に含めません）。`published_port`は`postgres_publish_port`が設定されている場合のみ含まれ、`generate`未完了時は`db_connection`キー自体が存在しません。
+`base_image_tag`は実際に使用しているベースイメージの完全な参照です（例: `futuremine/redmine:7.0.0`。`--base-image`でexplicit指定した場合はその指定値そのもの）。ワークスペースをどの入力モードで作成したかに関わらず同じ意味を持ちます。`redmine_version`は実際に検出されたRedmine/RedMicaバージョンです（[バージョン・ベースイメージの検出](REFERENCE-ja.md#generate--docker-設定生成)参照）。`ruby_version`は`generate`時にベースイメージから検出したRubyバージョンで、取得できない場合は`unknown`になります。`postgres_image_tag`は`generate`が`.rdc_state`へ記録した（`upgrade-db`で変更される）PostgreSQLイメージの完全な参照（例: `postgres:17-alpine`）で、記録がない場合（記録される前にgenerate済み、またはgenerate未実施）は`unknown`になります。`plugins`は`plugins/`配下の導入済みプラグイン一覧です。追跡情報（`.rdc_plugins`の取得元URL・ref）がある場合は`source`/`ref`にその値が入り、手動配置で追跡情報が無いプラグインは両方とも`null`になります（未導入時は空配列）。`verification`は`check`未実行時`{"status": "not_completed"}`のみになります。`runtime.state`は`running`・`stopped`・`unknown`（Docker疎通不可）のいずれかで、`started_at`は`state`が`running`のときのみ含まれます。`runtime.db`はDBサービスコンテナの状態で、redmineコンテナ（`runtime.state`）とは独立に判定されます。`db_connection`は`host`/`port`/`published_port`のみを含みます（`database`/`username`/`password`は、ポート公開時に総当たり攻撃の手がかりを与えるため意図的に含めません）。`published_port`は`postgres_publish_port`が設定されている場合のみ含まれ、`generate`未完了時は`db_connection`キー自体が存在しません。
 
 **エラー時**（未初期化またはクリーン済み）:
 

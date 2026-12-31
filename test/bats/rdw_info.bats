@@ -831,3 +831,59 @@ d = json.load(sys.stdin)
 assert d['base_image_tag'] == '6.1\"x', repr(d['base_image_tag'])
 "
 }
+
+# ---- PostgreSQLイメージタグの出力 (RDC-REQ-F1513) ----
+
+# RDC-REQ-F1513: 人間可読形式に .rdc_state の postgres_image_tag を表示する
+@test "[RDC-REQ-F1513] info run: PostgreSQLイメージタグを表示する" {
+  rdw_full_state_passenger "$WS"
+  echo "postgres_image_tag=postgres:17-alpine" >> "$WS/.rdc_state"
+  cd "$WS"
+  run rdw info
+  [ "$status" -eq 0 ]
+  echo "$output" | grep -qE '^postgres:[[:space:]]+postgres:17-alpine$'
+}
+
+# RDC-REQ-F1513: --json に postgres_image_tag を含め、値が JSON 文字列として正しい
+@test "[RDC-REQ-F1513] info --json: postgres_image_tag を出力する" {
+  rdw_full_state_passenger "$WS"
+  echo "postgres_image_tag=postgres:18-alpine" >> "$WS/.rdc_state"
+  cd "$WS"
+  run rdw info --json
+  [ "$status" -eq 0 ]
+  echo "$output" | python3 -c "
+import json, sys
+d = json.load(sys.stdin)
+assert d['postgres_image_tag'] == 'postgres:18-alpine', repr(d.get('postgres_image_tag'))
+"
+}
+
+# RDC-REQ-F1513: 記録が無い場合は unknown と表示し、他の出力項目には影響しない
+@test "[RDC-REQ-F1513] info: postgres_image_tag の記録が無い場合は人間可読・JSONとも unknown と表示する" {
+  rdw_full_state_passenger "$WS"
+  cd "$WS"
+  run rdw info
+  [ "$status" -eq 0 ]
+  echo "$output" | grep -qE '^postgres:[[:space:]]+unknown$'
+  echo "$output" | grep -q "ruby:"
+  run rdw info --json
+  [ "$status" -eq 0 ]
+  echo "$output" | python3 -c "
+import json, sys
+d = json.load(sys.stdin)
+assert d['postgres_image_tag'] == 'unknown', repr(d.get('postgres_image_tag'))
+assert 'ruby_version' in d
+"
+}
+
+# RDC-REQ-F1513: status の出力には PostgreSQL イメージタグを追加しない（回帰確認）
+@test "[RDC-REQ-F1513] status: PostgreSQLイメージタグは出力しない" {
+  rdw_full_state_passenger "$WS"
+  echo "postgres_image_tag=postgres:17-alpine" >> "$WS/.rdc_state"
+  cd "$WS"
+  run rdw status
+  [ "$status" -eq 0 ]
+  ! echo "$output" | grep -q "postgres:17-alpine"
+  run rdw status --json
+  ! echo "$output" | grep -q "postgres_image_tag"
+}
