@@ -3,6 +3,9 @@
 # Dockerfile / docker-compose.yml / .env を生成する Domain モジュール
 # 根拠要件: RDC-REQ-F0302, RDC-REQ-F0303A, RDC-REQ-F0303B, RDC-REQ-F1301, RDC-REQ-F1308
 
+# 既定のPostgreSQLイメージ（完全な参照）。利用者は generate --postgres-tag でタグを指定できる (RDC-REQ-F1499)
+COMPOSE_RENDERER_DEFAULT_POSTGRES_IMAGE="postgres:17-alpine"
+
 # _compose_renderer_redmica_official_eol()
 # RedMica の tag が公式イメージ終了バージョン (3.2.0) 以降かどうかを判定する
 # 3.2.0 以降は futuremine/redmica を使用する
@@ -211,6 +214,13 @@ compose_renderer_render_compose() {
   # RDC-REQ-F1462: PostgreSQL公開ポートのバインド先ホスト。未指定時はループバック限定
   local pg_bind_host="${RDC_PG_BIND_HOST:-127.0.0.1}"
   local relative_url_root="${RDC_RELATIVE_URL_ROOT:-}"
+  # RDC-REQ-F1499: db サービスのイメージ。generate が検証済みの値を RDC_POSTGRES_IMAGE で渡す
+  local postgres_image="${RDC_POSTGRES_IMAGE:-$COMPOSE_RENDERER_DEFAULT_POSTGRES_IMAGE}"
+  local postgres_data_mount
+  postgres_data_mount=$(compose_renderer_postgres_data_mount "$postgres_image") || {
+    echo "ERROR: PostgreSQLイメージ ${postgres_image} のメジャーバージョンを決められません。" >&2
+    return 1
+  }
   local themes_container_path="${RDC_THEMES_CONTAINER_PATH:-/usr/src/redmine/themes}"
   local container_gid="${RDC_CONTAINER_GID:-$(id -g)}"
   local log_stdout="${RDC_LOG_STDOUT:-false}"
@@ -336,7 +346,7 @@ ${rackup_mount_section:+${rackup_mount_section}
       - db
     restart: unless-stopped
   db:
-    image: postgres:14-alpine
+    image: ${postgres_image}
     env_file: .env
     environment:
       POSTGRES_DB: redmine
@@ -344,7 +354,7 @@ ${rackup_mount_section:+${rackup_mount_section}
       POSTGRES_PASSWORD: \${DB_PASSWORD}
 ${pg_ports_section:+${pg_ports_section}
 }    volumes:
-      - db_data:/var/lib/postgresql/data
+      - db_data:${postgres_data_mount}
     restart: unless-stopped
 
 volumes:
@@ -372,4 +382,24 @@ else
   end
 end
 EOF
+}
+
+# compose_renderer_postgres_data_mount()
+# PostgreSQLイメージ（postgres:TAG）のデータボリュームのマウント先を標準出力へ出す (RDC-REQ-F1499)
+# 公式イメージはメジャーバージョン18以降でデータの保存先が /var/lib/postgresql/<メジャー>/docker に変わり、
+# /var/lib/postgresql/data にマウントすると起動に失敗するため、メジャーバージョンで切り替える。
+# メジャーバージョンはタグ先頭の連続する数字を10進数として読んで決める（08 は 8）。
+# args: image（例: postgres:18-alpine）
+# stdout: /var/lib/postgresql/data（17以下） または /var/lib/postgresql（18以上）
+# returns: 0 / 1（タグ先頭が数字でなくメジャーバージョンを決められない）
+compose_renderer_postgres_data_mount() {
+  local image="${1-}"
+  local tag="${image#postgres:}"
+  [[ "$image" == postgres:* && "$tag" =~ ^([0-9]+) ]] || return 1
+  local major="${BASH_REMATCH[1]}"
+  if (( 10#$major >= 18 )); then
+    echo "/var/lib/postgresql"
+  else
+    echo "/var/lib/postgresql/data"
+  fi
 }

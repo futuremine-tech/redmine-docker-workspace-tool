@@ -184,6 +184,25 @@ teardown() {
   echo "$output" | grep -q "15432"
 }
 
+# RDC-REQ-F1499: RDC_POSTGRES_IMAGE 未設定時は既定の postgres:17-alpine を db サービスに描画する
+@test "[RDC-REQ-F1499] ComposeRenderer: RDC_POSTGRES_IMAGE 未設定時は既定の postgres:17-alpine を描画する" {
+  export RDC_WORKSPACE_PATH="$WS"
+  unset RDC_POSTGRES_IMAGE
+  run compose_renderer_render_compose
+  [ "$status" -eq 0 ]
+  echo "$output" | grep -qE '^    image: postgres:17-alpine$'
+}
+
+# RDC-REQ-F1499: RDC_POSTGRES_IMAGE を指定するとその値を db サービスに描画する
+@test "[RDC-REQ-F1499] ComposeRenderer: RDC_POSTGRES_IMAGE を指定するとその値を描画する" {
+  export RDC_WORKSPACE_PATH="$WS"
+  export RDC_POSTGRES_IMAGE="postgres:16"
+  run compose_renderer_render_compose
+  [ "$status" -eq 0 ]
+  echo "$output" | grep -qE '^    image: postgres:16$'
+  ! echo "$output" | grep -q "postgres:17-alpine"
+}
+
 # RDC-REQ-F1462: db-bind-host 未指定時は既定でループバック(127.0.0.1)にバインドされる
 @test "[RDC-REQ-F1462] ComposeRenderer: RDC_PG_BIND_HOST 未指定時は既定で127.0.0.1にバインドされる" {
   export RDC_WORKSPACE_PATH="$WS"
@@ -445,7 +464,7 @@ EOF
   cat > "$WS/docker-compose.yml" <<'EOF'
 services:
   db:
-    image: postgres:14-alpine
+    image: postgres:17-alpine
 EOF
 
   run prepare_db_service_initialize_fresh_db "$WS"
@@ -1654,4 +1673,164 @@ EOF
   run status_service_json_escape $'a\nb\rc\td'
   [ "$status" -eq 0 ]
   [ "$output" = 'a\nb\rc\td' ]
+}
+
+# ---- compose_renderer_postgres_data_mount (RDC-REQ-F1499) ----
+
+# RDC-REQ-F1499: メジャーバージョン17以下は /var/lib/postgresql/data
+@test "[RDC-REQ-F1499] compose_renderer_postgres_data_mount: 17以下は /var/lib/postgresql/data を返す" {
+  local img
+  for img in postgres:9 postgres:14-alpine postgres:17 postgres:17.5 postgres:17-alpine; do
+    run compose_renderer_postgres_data_mount "$img"
+    [ "$status" -eq 0 ] || { echo "failed: $img"; false; }
+    [ "$output" = "/var/lib/postgresql/data" ] || { echo "wrong: $img -> $output"; false; }
+  done
+}
+
+# RDC-REQ-F1499: メジャーバージョン18以上は /var/lib/postgresql
+@test "[RDC-REQ-F1499] compose_renderer_postgres_data_mount: 18以上は /var/lib/postgresql を返す" {
+  local img
+  for img in postgres:18 postgres:18-alpine postgres:18.1-trixie postgres:19 postgres:100-alpine; do
+    run compose_renderer_postgres_data_mount "$img"
+    [ "$status" -eq 0 ] || { echo "failed: $img"; false; }
+    [ "$output" = "/var/lib/postgresql" ] || { echo "wrong: $img -> $output"; false; }
+  done
+}
+
+# RDC-REQ-F1499: 先頭の 0 は10進数として扱う（08 は 8、018 は 18）
+@test "[RDC-REQ-F1499] compose_renderer_postgres_data_mount: 先頭が 0 の数字を10進数として扱う" {
+  run compose_renderer_postgres_data_mount "postgres:08"
+  [ "$status" -eq 0 ]
+  [ "$output" = "/var/lib/postgresql/data" ]
+  run compose_renderer_postgres_data_mount "postgres:018"
+  [ "$status" -eq 0 ]
+  [ "$output" = "/var/lib/postgresql" ]
+}
+
+# RDC-REQ-F1499: タグの先頭が数字でない場合は失敗する
+@test "[RDC-REQ-F1499] compose_renderer_postgres_data_mount: タグの先頭が数字でない場合は失敗する" {
+  run compose_renderer_postgres_data_mount "postgres:17"
+  [ "$status" -eq 0 ]
+  local img
+  for img in postgres:latest postgres:alpine postgres:bookworm postgres: ""; do
+    run compose_renderer_postgres_data_mount "$img"
+    [ "$status" -ne 0 ] || { echo "accepted: '$img'"; false; }
+  done
+}
+
+# RDC-REQ-F1499: ComposeRenderer は RDC_POSTGRES_IMAGE のメジャーバージョンに合わせて db_data のマウント先を描画する
+@test "[RDC-REQ-F1499] ComposeRenderer: RDC_POSTGRES_IMAGE のメジャーバージョンに応じて db_data のマウント先を描画する" {
+  export RDC_WORKSPACE_PATH="$WS"
+  export RDC_POSTGRES_IMAGE="postgres:18-alpine"
+  run compose_renderer_render_compose
+  [ "$status" -eq 0 ]
+  echo "$output" | grep -qxF '      - db_data:/var/lib/postgresql'
+  export RDC_POSTGRES_IMAGE="postgres:17-alpine"
+  run compose_renderer_render_compose
+  [ "$status" -eq 0 ]
+  echo "$output" | grep -qxF '      - db_data:/var/lib/postgresql/data'
+}
+
+# ---- generate_service_recorded_postgres_image (RDC-REQ-F1501・RDC-REQ-F1505) ----
+
+# RDC-REQ-F1505: 記録がある場合はその値
+@test "[RDC-REQ-F1505] generate_service_recorded_postgres_image: 記録がある場合は記録値を返す" {
+  export RDC_STATE_postgres_image_tag="postgres:16-alpine"
+  export RDC_STATE_generate_status="done"
+  run generate_service_recorded_postgres_image
+  [ "$status" -eq 0 ]
+  [ "$output" = "postgres:16-alpine" ]
+}
+
+# RDC-REQ-F1505: 記録が無く generate 済みなら postgres:14-alpine
+@test "[RDC-REQ-F1505] generate_service_recorded_postgres_image: 記録が無く generate 済みなら postgres:14-alpine とみなす" {
+  unset RDC_STATE_postgres_image_tag
+  export RDC_STATE_generate_status="done"
+  run generate_service_recorded_postgres_image
+  [ "$status" -eq 0 ]
+  [ "$output" = "postgres:14-alpine" ]
+}
+
+# RDC-REQ-F1505: 記録が無く generate 未実施なら空
+@test "[RDC-REQ-F1505] generate_service_recorded_postgres_image: 記録が無く generate 未実施なら空を返す" {
+  unset RDC_STATE_postgres_image_tag
+  export RDC_STATE_generate_status="pending"
+  run generate_service_recorded_postgres_image
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+# ---- upgrade_db_service_tag_from_dump_name (RDC-REQ-F1510) ----
+
+# RDC-REQ-F1510: ファイル名の末尾の日時を除いた部分をタグとして取り出す
+@test "[RDC-REQ-F1510] upgrade_db_service_tag_from_dump_name: 末尾の日時を除いたタグを取り出す" {
+  source lib/rdc/upgrade_db_service.bash
+  run upgrade_db_service_tag_from_dump_name "upgrade_db_from_17-alpine_20260101-000000.dump"
+  [ "$status" -eq 0 ]
+  [ "$output" = "17-alpine" ]
+  run upgrade_db_service_tag_from_dump_name "upgrade_db_from_17_beta-1.2_20261231-235959.dump"
+  [ "$status" -eq 0 ]
+  [ "$output" = "17_beta-1.2" ]
+}
+
+# RDC-REQ-F1510: 書式に一致しない、またはタグが不正な場合は失敗する
+@test "[RDC-REQ-F1510] upgrade_db_service_tag_from_dump_name: 書式に一致しない・タグが不正な場合は失敗する" {
+  source lib/rdc/upgrade_db_service.bash
+  run upgrade_db_service_tag_from_dump_name "upgrade_db_from_17-alpine_20260101-000000.dump"
+  [ "$status" -eq 0 ]
+  local name
+  for name in "dbdump_redmine_6.1.2_20260101-000000.dump" "upgrade_db_from_17-alpine.dump" \
+              "upgrade_db_from__20260101-000000.dump" "upgrade_db_from_latest_20260101-000000.dump" \
+              "upgrade_db_from_a:b_20260101-000000.dump" "upgrade_db_from_17-alpine_2026-000000.dump" \
+              "upgrade_db_from_17-alpine_20260101-000000.dump.bak" ""; do
+    run upgrade_db_service_tag_from_dump_name "$name"
+    [ "$status" -ne 0 ] || { echo "accepted: '$name'"; false; }
+  done
+}
+
+# ---- dump のリストア失敗（PostgreSQLのバージョン不一致）時の案内 (RDC-REQ-F1502) ----
+
+# pg_restore がバージョン不一致で失敗し、psql へのフォールバックも失敗する fake docker を PATH へ置く
+_rdw_unit_fake_docker_version_mismatch() {
+  RDW_FAKE_DOCKER_DIR=$(mktemp -d)
+  cat > "$RDW_FAKE_DOCKER_DIR/docker" <<'EOS'
+#!/usr/bin/env bash
+case "$*" in
+  *"pg_restore --version"*) echo "pg_restore (PostgreSQL) 14.23" ;;
+  *"pg_restore --no-owner"*) echo "pg_restore: error: unsupported version (1.16) in file header" >&2; exit 1 ;;
+  *pg_isready*) exit 0 ;;
+  *psql*) cat > /dev/null; echo "psql: error: syntax error" >&2; exit 1 ;;
+  *) exit 0 ;;
+esac
+EOS
+  chmod +x "$RDW_FAKE_DOCKER_DIR/docker"
+  export PATH="$RDW_FAKE_DOCKER_DIR:$PATH"
+  unset RDC_ALLOW_MOCK RPDT_ALLOW_MOCK
+  touch "$WS/docker-compose.yml"
+  echo "dummy" > "$WS/newer.dump"
+}
+
+# RDC-REQ-F1502: prepare-db 向けの案内は、基本ルートである upgrade-db だけを案内する
+@test "[RDC-REQ-F1502] prepare_db_service_restore_dump: バージョン不一致の案内は upgrade-db を案内し、compose の手動編集や generate の再実行を案内しない" {
+  _rdw_unit_fake_docker_version_mismatch
+  run prepare_db_service_restore_dump "$WS/newer.dump" "$WS"
+  rm -rf "$RDW_FAKE_DOCKER_DIR"
+  [ "$status" -ne 0 ]
+  echo "$output" | grep -q "pg_restore version mismatch"
+  echo "$output" | grep -q "upgrade-db --postgres-tag"
+  ! echo "$output" | grep -q "re-run generate"
+  ! echo "$output" | grep -q "docker-compose.yml to a newer"
+  ! echo "$output" | grep -q "pg_dump from the same PG version"
+}
+
+# RDC-REQ-F1502: upgrade-db から呼ぶ場合は、upgrade-db の案内を出さない（復旧方法は upgrade-db が別に案内する）
+@test "[RDC-REQ-F1502] prepare_db_service_restore_dump: upgrade-db から呼ぶ場合は upgrade-db の案内と Solution を出さない" {
+  _rdw_unit_fake_docker_version_mismatch
+  run prepare_db_service_restore_dump "$WS/newer.dump" "$WS" "upgrade-db"
+  rm -rf "$RDW_FAKE_DOCKER_DIR"
+  [ "$status" -ne 0 ]
+  echo "$output" | grep -q "pg_restore version mismatch"
+  ! echo "$output" | grep -q "upgrade-db --postgres-tag"
+  ! echo "$output" | grep -q "Solution"
+  ! echo "$output" | grep -q "re-run generate"
 }

@@ -135,6 +135,9 @@ info_service_collect_fields() {
   # RDC-REQ-F1458: ruby_version が未保存・unknownの場合も unknown として明示する
   INFO_RUBY_VERSION="${RDC_STATE_ruby_version:-unknown}"
 
+  # RDC-REQ-F1513: postgres_image_tag が未記録の場合は unknown として明示する
+  INFO_POSTGRES_IMAGE_TAG="${RDC_STATE_postgres_image_tag:-unknown}"
+
   # RDC-REQ-F1459: plugins/配下の一覧（TSV: name\tgit_url\tref）をそのまま保持する
   INFO_PLUGINS=$(status_service_collect_plugins "$workspace_path")
 
@@ -259,6 +262,7 @@ info_service_render_human() {
   fi
   echo "version:    ${INFO_REDMINE_VERSION}"
   echo "ruby:       ${INFO_RUBY_VERSION}"
+  echo "postgres:   ${INFO_POSTGRES_IMAGE_TAG}"
   if [[ -n "$INFO_IMAGE" ]]; then
     echo "image:      ${INFO_IMAGE}"
   else
@@ -374,6 +378,7 @@ info_service_render_json() {
   "base_image_tag": "$(status_service_json_escape "$INFO_BASE_IMAGE_TAG")",
   "redmine_version": "$(status_service_json_escape "$INFO_REDMINE_VERSION")",
   "ruby_version": "$(status_service_json_escape "$INFO_RUBY_VERSION")",
+  "postgres_image_tag": "$(status_service_json_escape "$INFO_POSTGRES_IMAGE_TAG")",
   "image": ${image_json},
   "redmine_bind": "$(status_service_json_escape "$INFO_BIND")",
   "relative_url_root": "$(status_service_json_escape "$INFO_RELATIVE_URL_ROOT")",

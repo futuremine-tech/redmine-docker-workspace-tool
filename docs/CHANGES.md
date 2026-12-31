@@ -4,6 +4,17 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.9.9] - 2027-01-01
+
+### Added
+
+- New `upgrade-db` subcommand. It switches the PostgreSQL image of a workspace safely via a dump, and `--restore` brings the previous database back from the dump. See [Subcommand Reference](../docs/REFERENCE.md#upgrade-db--upgrade-the-postgresql-image).
+- `generate --postgres-tag TAG` specifies the PostgreSQL image tag of the `db` service (default: `17-alpine`). See [Subcommand Reference](../docs/REFERENCE.md#generate--generate-docker-configuration).
+
+### Changed
+
+- **Incompatible change**: `generate` now records the PostgreSQL image tag and fails if it differs from the recorded one. A workspace with no record is treated as `postgres:14-alpine`; to keep its current database, pass `--postgres-tag 14-alpine`. To change the database image, use `upgrade-db`.
+
 ## [0.9.8g] - 2026-12-20
 
 ### Added

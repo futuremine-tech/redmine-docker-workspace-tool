@@ -13,9 +13,9 @@ redmine-docker-workspace [--force] [--verbose] <subcommand> [...]
 | `-V`, `--version` | バージョン情報を表示 |
 | `-h`, `--help` | ヘルプを表示 |
 
-大半のサブコマンド（`dbdump`・`prepare-db`・`migrate`・`export-gemfile-lock`・`status`・`auto`）はDockerデーモンが起動していることを前提とし、疎通できない場合は即座にエラー終了します（`init`・`check`・`add-plugin`はDockerを使わないため対象外）。`clean`・`remove-plugin`は削除処理自体はDocker非依存ですが、Redmineが起動中でないかを確認できないため、詳細は各コマンドの節を参照してください。`info`もDockerを前提とせず、コンテナ稼働状態の取得のみベストエフォートで試み、疎通不可時は「不明」として扱います（詳細は該当節を参照）。
+大半のサブコマンド（`dbdump`・`prepare-db`・`upgrade-db`・`migrate`・`export-gemfile-lock`・`status`・`auto`）はDockerデーモンが起動していることを前提とし、疎通できない場合は即座にエラー終了します（`init`・`check`・`add-plugin`はDockerを使わないため対象外）。`clean`・`remove-plugin`は削除処理自体はDocker非依存ですが、Redmineが起動中でないかを確認できないため、詳細は各コマンドの節を参照してください。`info`もDockerを前提とせず、コンテナ稼働状態の取得のみベストエフォートで試み、疎通不可時は「不明」として扱います（詳細は該当節を参照）。
 
-`auto`が対象ワークスペースへ実行中の間は、`init`・`generate`・`regenerate`・`prepare-db`・`migrate`・`check`はいずれもその同一ワークスペースへの実行を拒否します（別のワークスペースには影響しません）。詳細は[`auto`](#auto--ワンコマンドで新規ワークスペースを構築)を参照してください。
+`auto`が対象ワークスペースへ実行中の間は、`init`・`generate`・`regenerate`・`prepare-db`・`upgrade-db`・`migrate`・`check`はいずれもその同一ワークスペースへの実行を拒否します（別のワークスペースには影響しません）。詳細は[`auto`](#auto--ワンコマンドで新規ワークスペースを構築)を参照してください。
 
 `info`・`status`・`init --list`/`--list-all`の`--json`出力については、[機械可読リファレンス](REFERENCE-JSON-ja.md)を参照してください。
 
@@ -102,6 +102,7 @@ Dockerfile、docker-compose.yml、.env などを生成します。
 | `--bind-port PORT` | Redmine ホスト公開ポート（既定: 自動検出 — 下記参照） |
 | `--db-publish-port PORT` | PostgreSQL をホストへ公開するポート（既定: ホスト非公開・Docker ネットワーク内のコンテナ間のみ接続可） |
 | `--db-bind-host HOST` | PostgreSQL 公開ポートのバインドホスト（`--db-publish-port` 指定時のみ意味を持つ）。既定: `127.0.0.1`（ループバック限定） |
+| `--postgres-tag TAG` | `db` サービスの PostgreSQL イメージタグ（リポジトリは `postgres` 固定）。既定: `17-alpine`。TAG は先頭がメジャーバージョンの数字であること。`latest`・`alpine`・`bookworm` 等はメジャーバージョンを固定しないため拒否される。データボリュームのマウント先は、メジャーバージョン17以下は `/var/lib/postgresql/data`、18以上は `/var/lib/postgresql`。採用したイメージは `.rdc_state` の `postgres_image_tag` に記録される。記録済みのイメージと異なる場合は、既存のDBデータを引き継げない可能性があるため、入力モードによらず `generate` が失敗する。本オプション導入前に generate 済みで記録のないワークスペースは `postgres:14-alpine` とみなす。現在のDBイメージを維持するには、記録済みのタグを指定する（例: `--postgres-tag 14-alpine`）。DBイメージを変更するには [`upgrade-db`](#upgrade-db--postgresql-イメージのアップグレード) を使う |
 | `--relative-url-root PATH` | サブディレクトリ運用パス（例: `/redmine`） |
 | `--extra-config-mount FILENAME` | `config/FILENAME` をコンテナ内 `/usr/src/redmine/config/FILENAME` へ bind mount する（複数回指定可）。`FILENAME` は `config/` 配下の相対パス（`..` 不可、先頭 `/` 不可）で、ワークスペースに事前にファイルが存在している必要がある |
 | `--deployment` | ワークスペースルートの `Gemfile.lock` を使って `bundle install --deployment` を実行する（再現性のあるビルド） |
@@ -217,6 +218,53 @@ redmine-docker-workspace prepare-db (--import-from PATH | --fresh-db | --from-ex
 | `--from-external-db` | 外部 PostgreSQL から取得してインポート |
 | `--skip --reason TEXT` | スキップ（理由を記録） |
 
+`--import-from` で指定した dump が、`db` コンテナの PostgreSQL より新しいバージョンで作られている場合、`pg_restore` がバージョン不一致で失敗します。その場合は [`upgrade-db`](#upgrade-db--postgresql-イメージのアップグレード) `--postgres-tag <TAG>` で DB イメージをより新しいメジャーバージョンへ切り替えてから、`prepare-db` を再実行してください。
+
+---
+
+## `upgrade-db` — PostgreSQL イメージのアップグレード
+
+```
+redmine-docker-workspace upgrade-db --postgres-tag TAG
+redmine-docker-workspace upgrade-db --restore DUMP_PATH
+```
+
+どちらか一方のオプションが必須で、同時には指定できません。
+
+| オプション | 説明 |
+|-----------|------|
+| `--postgres-tag TAG` | `db` サービスを `postgres:TAG` へ切り替える（リポジトリは `postgres` 固定）。TAG は先頭がメジャーバージョンの数字であること（例: `17-alpine`、`18`）。`latest` 等は拒否される |
+| `--restore DUMP_PATH` | `upgrade-db` が取得した dump から DB を復元し、イメージを dump のファイル名のタグへ戻す。`DUMP_PATH` は必須で、dump の自動探索・自動採用はしない |
+| `-f`, `--force` | 確認プロンプトを省略する |
+| `-v`, `--verbose` | 詳細ログを出力 |
+
+PostgreSQL はメジャーバージョンが変わるとデータの格納形式に互換性がなく、ベースOS（`alpine` と Debian 系など）が異なる場合も照合順序の違いでインデックスが不整合になり得ます。このため、イメージのタグを変えて既存の DB データをそのまま使うことはできません。`upgrade-db` は、論理バックアップ（`pg_dump`）を経由して移行します。稼働中の DB から dump を保存し、DB ボリュームを置き換え、新しい空の DB へ dump をリストアします。タグは文字列として比較するため、`14` から `14-alpine` への変更も移行の対象です。ダウングレードを事前に禁止することはせず、旧バージョンへ dump をリストアできない場合に失敗します。
+
+動作は `prepare-db` の実施状況（`import_status`）で異なります。
+
+- **`prepare-db` 未実施**（引き継ぐ DB データがない）: `docker-compose.yml` の `db` のイメージ行とデータボリュームのマウント先、`.rdc_state` の `postgres_image_tag` だけを更新します。dump の取得・コンテナ操作・確認プロンプトはなく、`migrate`・`check` の状態も変更しません。
+- **`prepare-db` 実施済み**: 確認プロンプトの後（`--force` で省略。非対話環境では `--force` なしだと失敗）、次を実行します。
+  1. 旧 DB を起動し、`dbdump/upgrade_db_from_<旧タグ>_<YYYYMMDD-HHMMSS>.dump` へ保存する
+  2. DB コンテナを停止し、旧 DB ボリュームを削除する（**後戻りできない点**）
+  3. `docker-compose.yml` と `postgres_image_tag` を更新し、`migrate`・`check` を `pending` に戻す
+  4. 新しい空の DB を起動し、dump をリストアする
+
+  完了後は `docker compose build`、`migrate`、`docker compose up -d`、`check` を再実行してください。dump は自動では削除されないため、不要になれば手動で削除してください。
+
+指定したタグが記録済みの `postgres_image_tag` と同一の場合は、何も変更せず正常終了します。`postgres_image_tag` が記録される前に generate 済みのワークスペースは、`postgres:14-alpine` とみなします。
+
+`docker-compose.yml` のデータボリュームのマウント先はメジャーバージョンで決まります。17以下は `/var/lib/postgresql/data`、18以上は `/var/lib/postgresql` です（公式イメージは18以降、データをメジャーバージョン別のディレクトリへ保存します）。`upgrade-db` はイメージ行と同時にこれを書き換え、`docker-compose.yml` のそれ以外の行は変更しません。
+
+**旧 DB ボリュームの削除後に失敗した場合**、復元するまで DB は使用できません。エラーメッセージに保存済みの dump と復旧コマンドが表示されます。
+
+```
+redmine-docker-workspace upgrade-db --restore <dump のパス>
+```
+
+`--restore` は、現在の DB ボリュームを削除し、イメージ行とマウント先を dump のファイル名のタグへ書き換え、dump をリストアして、`migrate`・`check` を `pending` にします。`prepare-db` の実施は問わず、同じ dump で繰り返し実行できます。
+
+実行の前提（どちらのオプションも共通）: `generate` が完了していること、Redmine コンテナが停止していること（`docker compose down`）、`auto` が同じワークスペースに実行中でないこと、Docker デーモンに疎通できること。満たされない場合は何も変更しません。
+
 ---
 
 ## `migrate` — マイグレーション実行
@@ -301,10 +349,11 @@ redmine-docker-workspace info [--json]
 
 外部ツール（複数ワークスペースを管理するレジストリ等）向けの読み取り専用スナップショットです。人間へパイプライン進捗を案内する`status`とは異なり、対象製品種別・`base_image_tag`（実際に使用しているベースイメージの完全な参照。例: `futuremine/redmine:7.0.0`。ワークスペースをどの入力モードで作成したかに関わらず同じ意味を持つ）・実際に検出されたRedmine/RedMicaバージョン（`redmine_version`。[バージョン・ベースイメージの検出](#generate--docker-設定生成)参照）・使用イメージ名・bindアドレス・`relative_url_root`・ワークスペースパス・各ステップ完了状況・検証要約（`check`が生成したmanifestより。`base_image_digest`を含む）・コンテナ稼働状態を出力します。他の大半のサブコマンドと異なり、`info`はDockerデーモンを前提としません。稼働状態の取得のみベストエフォートで試み、疎通できない場合は「不明」として扱ったうえで、他の情報は通常通り出力し正常終了します。
 
-さらに以下の4項目も出力します（いずれも取得不能時は他の出力項目を妨げず、不明として明示します）。
+さらに以下の5項目も出力します（いずれも取得不能時は他の出力項目を妨げず、不明として明示します）。
 
 - **Rubyバージョン**（`ruby`行）: `generate`時にベースイメージのENV `RUBY_VERSION`から検出した値。取得できない場合は`unknown`
 - **プラグイン一覧**（`Plugins:`セクション）: `plugins/`配下の導入済みプラグイン名と、`.rdc_plugins`に追跡情報（取得元URL・ref）がある場合はそれも表示（`status`の表示と同一書式）。プラグイン追加時に版情報が記録されていれば`[version: ...]`として併記。`--json`では`plugins`の各要素が`name`・`source`・`ref`・`version`（未記録は`null`）を持つ。追跡情報が無い手動配置のプラグインは`[manual]`と表示
+- **PostgreSQLイメージタグ**（`postgres`行）: `.rdc_state`に記録された`postgres_image_tag`（例: `postgres:17-alpine`）。記録がない（記録される前にgenerate済み、またはgenerate未実施）場合は`unknown`。[`upgrade-db`](#upgrade-db--postgresql-イメージのアップグレード)で変更される
 - **DBコンテナ稼働状態**（`Runtime:`セクションの`db_state`/`db_started_at`）: redmineコンテナとは独立に、DBサービスコンテナの稼働状態をベストエフォートで取得
 - **DB接続情報**（`Database:`セクション）: ホスト（`db`）・内部ポート（`5432`）のみ。データベース名・ユーザー名・パスワード等は、ポートを公開した場合に総当たり攻撃の手がかりを与えるため意図的に出力しない。`postgres_publish_port`が設定されている場合は外部公開ポートも表示。`generate`未完了の場合はセクション自体を省略
 

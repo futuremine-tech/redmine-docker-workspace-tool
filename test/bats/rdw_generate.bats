@@ -42,7 +42,7 @@ teardown() {
   rdw_init_state "$WS" \
     "workspace_initialized=true" "mode=passenger" "product=redmine" \
     "target_image_tag=6.1.2" "init_status=done" "dbdump_status=done" \
-    "generate_status=done" "import_status=done" "migrate_status=done" "check_status=done"
+    "generate_status=done" "import_status=done" "migrate_status=done" "check_status=done" "postgres_image_tag=postgres:17-alpine"
   cd "$WS"
   export RDC_ALLOW_MOCK=1
   export RDC_MOCK_SKIP_IMAGE_EXTRACT=1
@@ -219,7 +219,7 @@ teardown() {
   rdw_init_state "$WS" \
     "workspace_initialized=true" "mode=passenger" "product=redmine" \
     "target_image_tag=6.1.2" "init_status=done" "dbdump_status=done" \
-    "generate_status=done" "import_status=done" "migrate_status=done" "check_status=done"
+    "generate_status=done" "import_status=done" "migrate_status=done" "check_status=done" "postgres_image_tag=postgres:17-alpine"
   cd "$WS"
   export RDC_ALLOW_MOCK=1
   export RDC_MOCK_SKIP_IMAGE_EXTRACT=1
@@ -236,7 +236,7 @@ teardown() {
   rdw_init_state "$WS" \
     "workspace_initialized=true" "mode=passenger" "product=redmine" \
     "target_image_tag=6.1.2" "init_status=done" "dbdump_status=done" \
-    "generate_status=done" "import_status=done" "migrate_status=done" "check_status=done"
+    "generate_status=done" "import_status=done" "migrate_status=done" "check_status=done" "postgres_image_tag=postgres:17-alpine"
   export RDC_ALLOW_MOCK=1
   export RDC_MOCK_SKIP_IMAGE_EXTRACT=1
   run rdw generate --force
@@ -251,7 +251,7 @@ teardown() {
   rdw_init_state "$WS" \
     "workspace_initialized=true" "mode=passenger" "product=redmine" \
     "target_image_tag=6.1.2" "init_status=done" "dbdump_status=done" \
-    "generate_status=done" "import_status=done" "migrate_status=done" "check_status=done"
+    "generate_status=done" "import_status=done" "migrate_status=done" "check_status=done" "postgres_image_tag=postgres:17-alpine"
   run rdw generate < /dev/null
   [ "$status" -ne 0 ]
   echo "$output" | grep -qi "force\|--force"
@@ -1442,4 +1442,268 @@ ENVEOF
   [ "$val" != "unknown" ]
   val=$(rdw_read_state "$WS" "base_image_digest")
   [ "$val" != "unknown" ]
+}
+
+# ---- PostgreSQLイメージタグの指定・記録・互換性ガード (RDC-REQ-F1499, F1500, F1501) ----
+
+# _pg_state_for_mode MODE [key=value ...]
+# 指定モードの generate 実行可能な状態を $WS に作る。追加の key=value は .rdc_state の末尾に追記する。
+# workspace モードでは source ワークスペースを $PG_SRC_WS に作る。
+_pg_state_for_mode() {
+  local mode="$1"; shift
+  local base=("workspace_initialized=true" "mode=$mode" "product=redmine"
+              "target_image_tag=6.1.2" "init_status=done")
+  if [[ "$mode" == "workspace" ]]; then
+    PG_SRC_WS=$(rdw_make_workspace)
+    rdw_full_state_passenger "$PG_SRC_WS"
+    base+=("source_workspace=$PG_SRC_WS")
+  fi
+  rdw_init_state "$WS" "${base[@]}" "$@"
+  export RDC_ALLOW_MOCK=1
+  export RDC_MOCK_SKIP_IMAGE_EXTRACT=1
+  export RDC_THEMES_CONTAINER_PATH=/usr/src/redmine/themes
+}
+
+# RDC-REQ-F1499: generate --help に --postgres-tag が含まれる
+@test "[RDC-REQ-F1499] generate --help: --postgres-tag が Usage に含まれる" {
+  run rdw generate --help
+  [ "$status" -eq 0 ]
+  echo "$output" | grep -q -- "--postgres-tag"
+}
+
+# RDC-REQ-F1499: --postgres-tag 指定値が db サービスのイメージに反映される
+@test "[RDC-REQ-F1499] generate: --postgres-tag 指定値が docker-compose.yml の db イメージに反映される" {
+  _pg_state_for_mode passenger "generate_status=pending"
+  cd "$WS"
+  run rdw generate --postgres-tag 16-alpine
+  [ "$status" -eq 0 ]
+  grep -qE '^    image: postgres:16-alpine$' "$WS/docker-compose.yml"
+}
+
+# RDC-REQ-F1499: --postgres-tag=TAG 形式も受け付ける
+@test "[RDC-REQ-F1499] generate: --postgres-tag=TAG 形式も受け付ける" {
+  _pg_state_for_mode passenger "generate_status=pending"
+  cd "$WS"
+  run rdw generate --postgres-tag=15
+  [ "$status" -eq 0 ]
+  grep -qE '^    image: postgres:15$' "$WS/docker-compose.yml"
+}
+
+# RDC-REQ-F1499: 未指定時は既定の postgres:17-alpine
+@test "[RDC-REQ-F1499] generate: --postgres-tag 未指定時は既定の postgres:17-alpine が採用される" {
+  _pg_state_for_mode passenger "generate_status=pending"
+  cd "$WS"
+  run rdw generate
+  [ "$status" -eq 0 ]
+  grep -qE '^    image: postgres:17-alpine$' "$WS/docker-compose.yml"
+}
+
+# RDC-REQ-F1499: 不正なタグは失敗終了し、生成物を書かない
+@test "[RDC-REQ-F1499] generate: 不正な --postgres-tag は失敗終了し docker-compose.yml を書かない" {
+  _pg_state_for_mode passenger "generate_status=pending"
+  cd "$WS"
+  local bad
+  for bad in "" "a:b" "a/b" "a b" 'a$b' 'a"b' ".x" "-x"; do
+    run rdw generate --postgres-tag "$bad"
+    [ "$status" -ne 0 ] || { echo "accepted: '$bad'"; false; }
+    echo "$output" | grep -q -- "--postgres-tag" || { echo "no message for: '$bad'"; false; }
+    [ ! -f "$WS/docker-compose.yml" ] || { echo "compose written for: '$bad'"; false; }
+  done
+}
+
+# RDC-REQ-F1499: 128文字は受理、129文字は拒否（境界値）
+@test "[RDC-REQ-F1499] generate: --postgres-tag は128文字まで受理し129文字は拒否する" {
+  _pg_state_for_mode passenger "generate_status=pending"
+  cd "$WS"
+  local t128 t129
+  t128="1$(printf 'a%.0s' $(seq 1 127))"
+  t129="${t128}a"
+  run rdw generate --postgres-tag "$t129"
+  [ "$status" -ne 0 ]
+  [ ! -f "$WS/docker-compose.yml" ]
+  run rdw generate --postgres-tag "$t128"
+  [ "$status" -eq 0 ]
+  grep -qF "image: postgres:${t128}" "$WS/docker-compose.yml"
+}
+
+# RDC-REQ-F1500: 成功時に完全な参照文字列を記録する
+@test "[RDC-REQ-F1500] generate: 採用したイメージの完全な参照文字列を postgres_image_tag へ記録する" {
+  _pg_state_for_mode passenger "generate_status=pending"
+  cd "$WS"
+  run rdw generate
+  [ "$status" -eq 0 ]
+  [ "$(rdw_read_state "$WS" postgres_image_tag)" = "postgres:17-alpine" ]
+}
+
+# RDC-REQ-F1500: --postgres-tag 指定時は指定値を含む参照文字列を記録する
+@test "[RDC-REQ-F1500] generate: --postgres-tag 指定時は指定値を含む参照文字列を記録する" {
+  _pg_state_for_mode passenger "generate_status=pending"
+  cd "$WS"
+  run rdw generate --postgres-tag 16
+  [ "$status" -eq 0 ]
+  [ "$(rdw_read_state "$WS" postgres_image_tag)" = "postgres:16" ]
+}
+
+# RDC-REQ-F1500: generate が失敗した場合（不正タグ）は記録を更新しない
+@test "[RDC-REQ-F1500] generate: 不正タグで失敗した場合は postgres_image_tag を更新しない" {
+  _pg_state_for_mode passenger "generate_status=pending" "postgres_image_tag=postgres:16-alpine"
+  cd "$WS"
+  run rdw generate --postgres-tag "a:b"
+  [ "$status" -ne 0 ]
+  [ "$(rdw_read_state "$WS" postgres_image_tag)" = "postgres:16-alpine" ]
+}
+
+# RDC-REQ-F1501: 記録済みと異なるイメージを採用しようとすると入力モードによらず失敗終了する
+@test "[RDC-REQ-F1501] generate: 記録済みと異なるイメージは new・passenger・workspace のいずれでも失敗終了し何も変更しない" {
+  local mode
+  for mode in new passenger workspace; do
+    rm -f "$WS/docker-compose.yml" "$WS/Dockerfile"
+    _pg_state_for_mode "$mode" "generate_status=done" "migrate_status=done" "check_status=pending" \
+      "postgres_image_tag=postgres:14-alpine"
+    cd "$WS"
+    run rdw generate
+    [ "$status" -ne 0 ] || { echo "mode=$mode: succeeded"; false; }
+    [ ! -f "$WS/docker-compose.yml" ] || { echo "mode=$mode: compose written"; false; }
+    [ "$(rdw_read_state "$WS" postgres_image_tag)" = "postgres:14-alpine" ]
+    [ "$(rdw_read_state "$WS" migrate_status)" = "done" ]
+  done
+}
+
+# RDC-REQ-F1501: 失敗メッセージに両イメージ・理由・記録済みタグでの継続方法を含む（移行手順は含まない）
+@test "[RDC-REQ-F1501] generate: 不一致の失敗メッセージに両イメージ・理由・--postgres-tag での継続方法が含まれる" {
+  _pg_state_for_mode passenger "generate_status=done" "check_status=pending" \
+    "postgres_image_tag=postgres:14-alpine"
+  cd "$WS"
+  run rdw generate
+  [ "$status" -ne 0 ]
+  echo "$output" | grep -qF "postgres:14-alpine"
+  echo "$output" | grep -qF "postgres:17-alpine"
+  echo "$output" | grep -q "引き継げない可能性"
+  echo "$output" | grep -qF "generate --postgres-tag 14-alpine"
+  echo "$output" | grep -q "アップグレードされません"
+  ! echo "$output" | grep -q "prepare-db"
+}
+
+# RDC-REQ-F1501: 記録済みと同じタグを明示すれば失敗せず generate が完了する
+@test "[RDC-REQ-F1501] generate: 記録済みと同じタグを --postgres-tag で明示すると失敗せず完了する" {
+  _pg_state_for_mode workspace "generate_status=done" "check_status=pending" \
+    "postgres_image_tag=postgres:16-alpine"
+  cd "$WS"
+  run rdw generate --postgres-tag 16-alpine
+  [ "$status" -eq 0 ]
+  grep -qE '^    image: postgres:16-alpine$' "$WS/docker-compose.yml"
+  [ "$(rdw_read_state "$WS" postgres_image_tag)" = "postgres:16-alpine" ]
+}
+
+# RDC-REQ-F1501: ベースOSのみが異なる場合（17 と 17-alpine）も不一致
+@test "[RDC-REQ-F1501] generate: ベースOSのみが異なる場合（17 と 17-alpine）も不一致として失敗する" {
+  _pg_state_for_mode passenger "generate_status=done" "check_status=pending" \
+    "postgres_image_tag=postgres:17"
+  cd "$WS"
+  run rdw generate
+  [ "$status" -ne 0 ]
+  echo "$output" | grep -qF "generate --postgres-tag 17"
+}
+
+# RDC-REQ-F1501: 記録なし・generate 済みは postgres:14-alpine とみなす
+@test "[RDC-REQ-F1501] generate: 記録なしの generate 済みワークスペースは postgres:14-alpine とみなされ既定では失敗する" {
+  _pg_state_for_mode passenger "generate_status=done" "check_status=pending"
+  cd "$WS"
+  run rdw generate
+  [ "$status" -ne 0 ]
+  echo "$output" | grep -qF "postgres:14-alpine"
+  echo "$output" | grep -q "記録なし"
+  [ -z "$(rdw_read_state "$WS" postgres_image_tag)" ]
+}
+
+# RDC-REQ-F1501: 記録なし・generate 済みでも 14-alpine を明示すれば失敗しない
+@test "[RDC-REQ-F1501] generate: 記録なしの generate 済みワークスペースで --postgres-tag 14-alpine を指定すると完了し記録される" {
+  _pg_state_for_mode passenger "generate_status=done" "check_status=pending"
+  cd "$WS"
+  run rdw generate --postgres-tag 14-alpine
+  [ "$status" -eq 0 ]
+  [ "$(rdw_read_state "$WS" postgres_image_tag)" = "postgres:14-alpine" ]
+}
+
+# RDC-REQ-F1501: 記録なし・generate 未実施（初回 generate）は判定対象外
+@test "[RDC-REQ-F1501] generate: 記録なしで generate 未実施（初回）のワークスペースは判定対象外で失敗しない" {
+  _pg_state_for_mode passenger "generate_status=pending"
+  cd "$WS"
+  run rdw generate
+  [ "$status" -eq 0 ]
+  [ "$(rdw_read_state "$WS" postgres_image_tag)" = "postgres:17-alpine" ]
+}
+
+# RDC-REQ-F1501: 記録が postgres: で始まらない場合は継続方法の案内行を出さない（失敗はする）
+@test "[RDC-REQ-F1501] generate: 記録が postgres: で始まらない場合は継続方法の案内行を出さずに失敗する" {
+  _pg_state_for_mode passenger "generate_status=done" "check_status=pending" \
+    "postgres_image_tag=myrepo/pg:14"
+  cd "$WS"
+  run rdw generate
+  [ "$status" -ne 0 ]
+  echo "$output" | grep -qF "myrepo/pg:14"
+  ! echo "$output" | grep -qF "generate --postgres-tag"
+}
+
+# RDC-REQ-F1501: 不一致の判定は破壊的再generateの確認より前に行う
+@test "[RDC-REQ-F1501] generate: 不一致の判定は破壊的再generateの確認（check 完了済み）より前に行われる" {
+  _pg_state_for_mode passenger "generate_status=done" "check_status=done" \
+    "postgres_image_tag=postgres:14-alpine"
+  cd "$WS"
+  run rdw generate
+  [ "$status" -ne 0 ]
+  echo "$output" | grep -qF "postgres:14-alpine"
+  ! echo "$output" | grep -qi "Destructive regenerate"
+  [ "$(rdw_read_state "$WS" check_status)" = "done" ]
+}
+
+# ---- PostgreSQLイメージタグの形式とデータボリュームのマウント先 (RDC-REQ-F1499) ----
+
+# RDC-REQ-F1499: 先頭が数字でない（メジャーバージョンを決められない）タグは拒否し、指定の案内を出す
+@test "[RDC-REQ-F1499] generate: 先頭が数字でない --postgres-tag（latest 等）は拒否し、メジャーバージョンを含むタグを案内する" {
+  _pg_state_for_mode passenger "generate_status=pending"
+  cd "$WS"
+  local bad
+  for bad in latest alpine bookworm trixie alpine3.25; do
+    run rdw generate --postgres-tag "$bad"
+    [ "$status" -ne 0 ] || { echo "accepted: $bad"; false; }
+    echo "$output" | grep -q "17-alpine" || { echo "no guidance for: $bad"; echo "$output"; false; }
+    [ ! -f "$WS/docker-compose.yml" ] || { echo "wrote compose for: $bad"; false; }
+  done
+}
+
+# RDC-REQ-F1499: メジャーバージョン17以下は data 配下、18以上は /var/lib/postgresql にマウントする
+@test "[RDC-REQ-F1499] generate: --postgres-tag のメジャーバージョンに応じて db_data のマウント先が切り替わる" {
+  _pg_state_for_mode passenger "generate_status=pending"
+  cd "$WS"
+  local t
+  for t in 14-alpine 17 17.5; do
+    rm -f "$WS/docker-compose.yml"
+    _set_pending_generate
+    run rdw generate --postgres-tag "$t"
+    [ "$status" -eq 0 ] || { echo "failed: $t"; echo "$output"; false; }
+    grep -qxF '      - db_data:/var/lib/postgresql/data' "$WS/docker-compose.yml" || { echo "wrong mount for $t"; false; }
+  done
+  for t in 18 18-alpine 18.1-trixie 019; do
+    rm -f "$WS/docker-compose.yml"
+    _set_pending_generate
+    run rdw generate --postgres-tag "$t"
+    [ "$status" -eq 0 ] || { echo "failed: $t"; echo "$output"; false; }
+    grep -qxF '      - db_data:/var/lib/postgresql' "$WS/docker-compose.yml" || { echo "wrong mount for $t"; false; }
+  done
+}
+
+# RDC-REQ-F1499: 先頭が 0 の数字（08 等）は10進数として扱う（8進数として解釈しない）
+@test "[RDC-REQ-F1499] generate: 先頭が 0 の数字のタグ（08・09）を10進数として扱い、data 配下にマウントする" {
+  _pg_state_for_mode passenger "generate_status=pending"
+  cd "$WS"
+  run rdw generate --postgres-tag 09
+  [ "$status" -eq 0 ]
+  grep -qxF '      - db_data:/var/lib/postgresql/data' "$WS/docker-compose.yml"
+}
+
+# テスト用: generate を再実行できるよう、generate_status と記録を未実施の状態へ戻す
+_set_pending_generate() {
+  sed -i -e '/^generate_status=/d' -e '/^postgres_image_tag=/d' "$WS/.rdc_state"
+  echo "generate_status=pending" >> "$WS/.rdc_state"
 }

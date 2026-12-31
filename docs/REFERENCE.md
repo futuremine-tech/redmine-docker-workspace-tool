@@ -13,9 +13,9 @@ redmine-docker-workspace [--force] [--verbose] <subcommand> [...]
 | `-V`, `--version` | Show version information |
 | `-h`, `--help` | Show help |
 
-Most subcommands (`dbdump`, `prepare-db`, `migrate`, `export-gemfile-lock`, `status`, `auto`) require the Docker daemon to be running and fail immediately with an error if it isn't (`init`, `check`, and `add-plugin` don't touch Docker and are unaffected). `clean` and `remove-plugin` don't strictly need Docker for their own deletion work, but can't verify it's safe to proceed (e.g. whether Redmine is still running) without it — see their sections below. `info` also doesn't require Docker: it makes a best-effort attempt for container runtime state only, reporting `unknown` if unreachable — see its section below.
+Most subcommands (`dbdump`, `prepare-db`, `upgrade-db`, `migrate`, `export-gemfile-lock`, `status`, `auto`) require the Docker daemon to be running and fail immediately with an error if it isn't (`init`, `check`, and `add-plugin` don't touch Docker and are unaffected). `clean` and `remove-plugin` don't strictly need Docker for their own deletion work, but can't verify it's safe to proceed (e.g. whether Redmine is still running) without it — see their sections below. `info` also doesn't require Docker: it makes a best-effort attempt for container runtime state only, reporting `unknown` if unreachable — see its section below.
 
-While `auto` is running against a workspace, `init`, `generate`, `regenerate`, `prepare-db`, `migrate`, and `check` all refuse to run against that same workspace (a different workspace is unaffected) — see [`auto`](#auto--build-a-new-workspace-in-one-command) below.
+While `auto` is running against a workspace, `init`, `generate`, `regenerate`, `prepare-db`, `upgrade-db`, `migrate`, and `check` all refuse to run against that same workspace (a different workspace is unaffected) — see [`auto`](#auto--build-a-new-workspace-in-one-command) below.
 
 For `--json` output of `info`, `status`, and `init --list`/`--list-all`, see the [Machine-Readable Reference](REFERENCE-JSON.md).
 
@@ -94,6 +94,7 @@ Generates Dockerfile, docker-compose.yml, .env, and related files.
 | `--bind-port PORT` | Host-published port for Redmine (default: auto-detected — see below) |
 | `--db-publish-port PORT` | Host-published port for PostgreSQL (default: not published — accessible only between containers within the Docker network) |
 | `--db-bind-host HOST` | Bind host for the PostgreSQL published port (only meaningful together with `--db-publish-port`). Default: `127.0.0.1` (loopback only) |
+| `--postgres-tag TAG` | PostgreSQL image tag for the `db` service (repository is fixed to `postgres`). Default: `17-alpine`. The tag must start with the major version number; tags such as `latest`, `alpine`, or `bookworm` are rejected because they do not pin the major version. The data-volume mount is `/var/lib/postgresql/data` up to major version 17 and `/var/lib/postgresql` from 18. The adopted image is recorded as `postgres_image_tag` in `.rdc_state`. If it differs from the recorded image, `generate` fails in every input mode, because existing DB data may not carry over to a different tag. A workspace generated before this option existed is treated as `postgres:14-alpine`. To keep the current DB image, pass the recorded tag (e.g. `--postgres-tag 14-alpine`); to change the DB image, use [`upgrade-db`](#upgrade-db--upgrade-the-postgresql-image) |
 | `--relative-url-root PATH` | Sub-path for Redmine (e.g. `/redmine`) |
 | `--extra-config-mount FILENAME` | Bind mount `config/FILENAME` into the container at `/usr/src/redmine/config/FILENAME` (repeatable). `FILENAME` must be a relative path under `config/` (no `..`, must not start with `/`), and the file must already exist in the workspace. |
 | `--deployment` | Use the workspace-root `Gemfile.lock` for `bundle install --deployment` (reproducible builds) |
@@ -209,6 +210,53 @@ Exactly one option is required.
 | `--from-external-db` | Fetch and import from an external PostgreSQL instance |
 | `--skip --reason TEXT` | Skip this step and record the reason |
 
+If the dump given to `--import-from` was created by a newer PostgreSQL than the one in the `db` container, `pg_restore` fails with a version mismatch. Move the DB image to a newer major version with [`upgrade-db`](#upgrade-db--upgrade-the-postgresql-image) `--postgres-tag <TAG>`, then run `prepare-db` again.
+
+---
+
+## `upgrade-db` — Upgrade the PostgreSQL Image
+
+```
+redmine-docker-workspace upgrade-db --postgres-tag TAG
+redmine-docker-workspace upgrade-db --restore DUMP_PATH
+```
+
+Exactly one of the two options is required; they cannot be combined.
+
+| Option | Description |
+|--------|-------------|
+| `--postgres-tag TAG` | Switch the `db` service to `postgres:TAG` (repository is fixed to `postgres`). The tag must start with the major version number (e.g. `17-alpine`, `18`); tags such as `latest` are rejected |
+| `--restore DUMP_PATH` | Restore the DB from a dump taken by `upgrade-db`, switching the image back to the tag in the dump's file name. `DUMP_PATH` is required; dumps are never searched for or picked automatically |
+| `-f`, `--force` | Skip the confirmation prompt |
+| `-v`, `--verbose` | Enable verbose/debug output |
+
+PostgreSQL's on-disk format is not compatible across major versions, and a different base OS (e.g. `alpine` vs. Debian) can change collation and break indexes, so the DB data cannot simply be reused under a different image tag. `upgrade-db` moves it through a logical backup (`pg_dump`): it saves a dump of the running DB, replaces the DB volume, and restores the dump into a new, empty DB. Tags are compared as plain strings, so `14` → `14-alpine` is also treated as a change. A downgrade is not blocked in advance; it fails when the dump cannot be restored into the older version.
+
+What happens depends on whether `prepare-db` has been run (`import_status`):
+
+- **`prepare-db` not run yet** (no DB data to carry over): only the `db` image line and data-volume mount in `docker-compose.yml` and `postgres_image_tag` in `.rdc_state` are updated. No dump is taken, no container is touched, no confirmation is asked, and `migrate`/`check` states are unchanged.
+- **`prepare-db` already run**: after a confirmation prompt (`--force` skips it; a non-interactive environment fails without `--force`), the tool
+  1. starts the old DB and saves `dbdump/upgrade_db_from_<old tag>_<YYYYMMDD-HHMMSS>.dump`,
+  2. stops the DB container and deletes the old DB volume (**the point of no return**),
+  3. updates `docker-compose.yml` and `postgres_image_tag`, and sets `migrate`/`check` back to `pending`,
+  4. starts a new empty DB and restores the dump.
+
+  Afterwards run `docker compose build`, `migrate`, `docker compose up -d`, and `check` again. The dump is not deleted automatically; delete it yourself when no longer needed.
+
+If the tag equals the recorded `postgres_image_tag`, nothing is changed and the command exits successfully. A workspace generated before the tag was recorded is treated as `postgres:14-alpine`.
+
+The data-volume mount in `docker-compose.yml` depends on the major version: `/var/lib/postgresql/data` up to 17, `/var/lib/postgresql` from 18 (the official image stores data under a per-major-version directory from 18 on). `upgrade-db` rewrites it together with the image line; no other line of `docker-compose.yml` is changed.
+
+**If it fails after the old DB volume was deleted**, the DB is unusable until restored. The error message shows the saved dump and the recovery command:
+
+```
+redmine-docker-workspace upgrade-db --restore <dump path>
+```
+
+`--restore` deletes the current DB volume, rewrites the image line and mount to the tag in the dump's file name, restores the dump, and sets `migrate`/`check` to `pending`. It does not require `prepare-db` to have been run, and it can be repeated with the same dump.
+
+Preconditions (for both options): `generate` has completed, the Redmine container is stopped (`docker compose down`), `auto` is not running against the workspace, and the Docker daemon is reachable. If a precondition is not met, nothing is changed.
+
 ---
 
 ## `migrate` — Run Migrations
@@ -293,10 +341,11 @@ redmine-docker-workspace info [--json]
 
 Read-only snapshot of workspace information intended for external tooling (e.g. a registry that tracks multiple workspaces), as opposed to `status`, which guides a human through the pipeline. Includes the product, `base_image_tag` (the full reference of the base image actually used, e.g. `futuremine/redmine:7.0.0` — the same regardless of which input mode created the workspace), the actually detected Redmine/RedMica version (`redmine_version` — see [Version and base image detection](#generate--generate-docker-configuration) above), bind address, `relative_url_root`, workspace path, pipeline step status, a verification summary (from `check`'s manifest, including `base_image_digest`), and container runtime state. Unlike most other subcommands, `info` does not require the Docker daemon: runtime state is best-effort and reported as `unknown` if Docker is unreachable, while all other fields are still shown and the command exits successfully.
 
-It also reports the following four items (each falls back to an explicit "unknown" value without blocking the other output when it cannot be determined):
+It also reports the following five items (each falls back to an explicit "unknown" value without blocking the other output when it cannot be determined):
 
 - **Ruby version** (`ruby` line): the ENV `RUBY_VERSION` detected from the base image at `generate` time. `unknown` if it could not be detected.
 - **Plugin list** (`Plugins:` section): installed plugin names under `plugins/`, together with tracked origin URL/ref from `.rdc_plugins` when available (same format as `status`). If a version was recorded when the plugin was added, it is appended as `[version: ...]`. With `--json`, each entry in `plugins` carries `name`, `source`, `ref`, and `version` (`null` when not recorded). Untracked, manually placed plugins are shown as `[manual]`.
+- **PostgreSQL image tag** (`postgres` line): the `postgres_image_tag` recorded in `.rdc_state` (e.g. `postgres:17-alpine`). `unknown` if not recorded (a workspace generated before it was recorded, or one where `generate` has not run). Changed by [`upgrade-db`](#upgrade-db--upgrade-the-postgresql-image).
 - **DB container runtime state** (`db_state`/`db_started_at` in the `Runtime:` section): the DB service container's runtime state, determined independently of the redmine container, best-effort.
 - **DB connection info** (`Database:` section): host (`db`) and internal port (`5432`) only. The database name, username, password, and any other credentials are deliberately not reported, since publishing them would otherwise hand an attacker a head start on brute-forcing the database if the port is published. The published port is also shown if `postgres_publish_port` is set. The whole section is omitted if `generate` hasn't completed yet.
 

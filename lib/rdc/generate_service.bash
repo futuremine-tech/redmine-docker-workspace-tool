@@ -151,6 +151,70 @@ generate_service_resolve_image_context() {
   return 0
 }
 
+# generate_service_validate_postgres_tag()
+# --postgres-tag の値が Docker のタグとして妥当か検証する (RDC-REQ-F1499)
+# compose の YAML へ埋め込む値のため、英数字・`_`・`.`・`-` のみ、128文字以内に限る。
+# 先頭はメジャーバージョンを表す数字に限る（latest 等の指すバージョンが変わるタグは受け付けない）
+# args: tag
+# returns: 0 妥当, 1 不正
+generate_service_validate_postgres_tag() {
+  local tag="${1-}"
+  [[ "$tag" =~ ^[0-9][A-Za-z0-9._-]{0,127}$ ]]
+}
+
+# generate_service_recorded_postgres_image()
+# このワークスペースで使用中として記録済みのPostgreSQLイメージを標準出力へ出す (RDC-REQ-F1501, RDC-REQ-F1505)
+# 記録が無く generate 済みのワークスペースは、導入前の既定値 postgres:14-alpine とみなす。
+# 記録が無く generate 未実施の場合は何も出力しない（判定対象外）。
+# 参照: RDC_STATE_postgres_image_tag, RDC_STATE_generate_status
+# stdout: 記録値 / postgres:14-alpine / 空
+# returns: 0
+generate_service_recorded_postgres_image() {
+  local recorded="${RDC_STATE_postgres_image_tag:-}"
+  if [[ -n "$recorded" ]]; then
+    echo "$recorded"
+  elif [[ "${RDC_STATE_generate_status:-}" == "done" ]]; then
+    echo "postgres:14-alpine"
+  fi
+  return 0
+}
+
+# generate_service_check_postgres_image_compat()
+# 記録済みのPostgreSQLイメージと今回採用するイメージが一致するか確認する (RDC-REQ-F1501)
+# 記録が無く generate 済みのワークスペースは、導入前の既定値 postgres:14-alpine とみなす。
+# 記録が無く generate 未実施の場合は判定対象外。入力モードは問わない。
+# args: adopted_image
+# 参照: RDC_STATE_postgres_image_tag, RDC_STATE_generate_status
+# returns: 0 一致または判定対象外, 1 不一致（案内を stderr へ出力）
+generate_service_check_postgres_image_compat() {
+  local adopted="${1:?adopted_image required}"
+  local recorded
+  recorded=$(generate_service_recorded_postgres_image)
+  [[ -z "$recorded" ]] && return 0
+  local assumed=false
+  [[ -z "${RDC_STATE_postgres_image_tag:-}" ]] && assumed=true
+
+  [[ "$recorded" == "$adopted" ]] && return 0
+
+  local recorded_note=""
+  [[ "$assumed" == "true" ]] && recorded_note="（記録なし。導入前の既定値とみなしました）"
+
+  {
+    echo "ERROR: PostgreSQLイメージが、このワークスペースで使用中のものと一致しません。"
+    echo "  使用中（記録済み）: ${recorded}${recorded_note}"
+    echo "  今回の指定        : ${adopted}"
+    echo ""
+    echo "タグが変わると、既存のDBデータを引き継げない可能性があるため、中止しました。"
+    if [[ "$recorded" == postgres:* ]]; then
+      echo ""
+      echo "以下のように指定すればgenerateできます（DBイメージはアップグレードされません）:"
+      echo "  redmine-docker-workspace generate --postgres-tag ${recorded#postgres:}"
+    fi
+  } >&2
+  logger_error "PostgreSQL image mismatch: recorded=${recorded} adopted=${adopted}"
+  return 1
+}
+
 # generate_service_run()
 # generate サブコマンド全体を実行する
 # args: argv...
@@ -170,6 +234,7 @@ generate_service_run() {
       echo "  --bind-port PORT     Redmine host port (default: auto-detected 38080+)"
       echo "  --db-publish-port PORT  PostgreSQL host port (default: not published)"
       echo "  --db-bind-host HOST   PostgreSQL bind host when published (default: 127.0.0.1)"
+      echo "  --postgres-tag TAG   PostgreSQL image tag for the db service (default: 17-alpine)"
       echo "  --relative-url-root PATH  Redmine subpath (e.g. /redmine). Omit for root (/)."
       echo "  --extra-config-mount FILENAME  Bind mount config/FILENAME into the container (repeatable)"
       echo "  --deployment         Use Gemfile.lock for reproducible bundle install (F0205)"
@@ -208,6 +273,9 @@ generate_service_run() {
   # RDC-REQ-F1462: PostgreSQL公開ポートのバインド先ホスト。未指定時はループバック限定
   local db_bind_host="127.0.0.1"
   local relative_url_root=""
+  # RDC-REQ-F1499: PostgreSQLイメージのタグ。未指定時は compose_renderer の既定値
+  local postgres_tag=""
+  local postgres_tag_given=false
   local deployment_flag=false
   local log_stdout_flag=false
   local extra_config_mounts=()
@@ -225,6 +293,13 @@ generate_service_run() {
       --db-publish-port=*) pg_publish_port="${args[$i]#--db-publish-port=}"; ((i+=1)) ;;
       --db-bind-host) db_bind_host="${args[$((i+1))]}"; ((i+=2)) ;;
       --db-bind-host=*) db_bind_host="${args[$i]#--db-bind-host=}"; ((i+=1)) ;;
+      --postgres-tag)
+        if [[ $((i+1)) -ge ${#args[@]} ]]; then
+          echo "ERROR: --postgres-tag requires a TAG value." >&2
+          return 1
+        fi
+        postgres_tag="${args[$((i+1))]}"; postgres_tag_given=true; ((i+=2)) ;;
+      --postgres-tag=*) postgres_tag="${args[$i]#--postgres-tag=}"; postgres_tag_given=true; ((i+=1)) ;;
       --relative-url-root) relative_url_root="${args[$((i+1))]}"; ((i+=2)) ;;
       --relative-url-root=*) relative_url_root="${args[$i]#--relative-url-root=}"; ((i+=1)) ;;
       --extra-config-mount) extra_config_mounts+=("${args[$((i+1))]}"); ((i+=2)) ;;
@@ -252,6 +327,15 @@ generate_service_run() {
       echo "  Example:  --relative-url-root /redmine" >&2
       return 1
     fi
+  fi
+
+  # Validate --postgres-tag (RDC-REQ-F1499)
+  if [[ "$postgres_tag_given" == "true" ]] && ! generate_service_validate_postgres_tag "$postgres_tag"; then
+    echo "ERROR: Invalid --postgres-tag value: '${postgres_tag}'" >&2
+    echo "  Expected: starts with the major version number; letters, digits, '_', '.', '-' only (up to 128 chars)." >&2
+    echo "  Tags that do not pin the major version (latest, alpine, bookworm, ...) are not accepted." >&2
+    echo "  Example:  --postgres-tag 17-alpine" >&2
+    return 1
   fi
 
   # Validate --extra-config-mount (F1302, F1303)
@@ -305,6 +389,17 @@ generate_service_run() {
   generate_service_resolve_image_context || return 1
   local product="$RDC_RESOLVED_PRODUCT"
   local tag="$RDC_RESOLVED_TAG"
+
+  # RDC-REQ-F1499/F1501: 採用するPostgreSQLイメージを確定し、記録済みのものと一致するか確認する。
+  # 破壊的再generateの確認・状態リセットより前に判定し、不一致時は何も変更しない。
+  local postgres_image
+  if [[ "$postgres_tag_given" == "true" ]]; then
+    postgres_image="postgres:${postgres_tag}"
+  else
+    postgres_image="$COMPOSE_RENDERER_DEFAULT_POSTGRES_IMAGE"
+  fi
+  generate_service_check_postgres_image_compat "$postgres_image" || return 1
+  export RDC_POSTGRES_IMAGE="$postgres_image"
 
   # Detect current generate status to determine if this is a re-generate
   local prev_gen="${RDC_STATE_generate_status:-pending}"
@@ -414,6 +509,7 @@ generate_service_run() {
     "redmine_bind=${redmine_bind}" \
     "postgres_publish_port=${pg_publish_port}" \
     "postgres_bind_host=${db_bind_host}" \
+    "postgres_image_tag=${postgres_image}" \
     "relative_url_root=${relative_url_root}" \
     "extra_config_mounts=${extra_config_mounts_joined}" \
     "generate_completed_at=${generate_completed_at}" \

@@ -4,6 +4,17 @@
 
 形式は[Keep a Changelog](https://keepachangelog.com/en/1.1.0/)に準拠しています。
 
+## [0.9.9] - 2027-01-01
+
+### 追加
+
+- `upgrade-db`サブコマンドを新設しました。ワークスペースのPostgreSQLイメージを、dumpを経由して安全に切り替えます。`--restore`で、取得したdumpから元のデータベースへ戻せます。詳細は[サブコマンドリファレンス](../docs/REFERENCE-ja.md#upgrade-db--postgresql-イメージのアップグレード)を参照してください。
+- `generate --postgres-tag TAG`で、`db`サービスのPostgreSQLイメージタグを指定できるようにしました（既定: `17-alpine`）。詳細は[サブコマンドリファレンス](../docs/REFERENCE-ja.md#generate--docker-設定生成)を参照してください。
+
+### 変更
+
+- **非互換の変更**: `generate`はPostgreSQLのイメージタグを記録し、記録済みのタグと異なる場合は失敗します。記録のないワークスペースは`postgres:14-alpine`とみなします。現在のデータベースを維持するには、`--postgres-tag 14-alpine`を指定してください。DBイメージを変更するには`upgrade-db`を使います。
+
 ## [0.9.8g] - 2026-12-20
 
 ### 追加
